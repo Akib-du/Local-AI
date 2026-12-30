@@ -19,6 +19,11 @@ static const llama_vocab *g_vocab = nullptr;
 static std::mutex g_mutex;
 static std::mutex g_stream_mutex;
 static std::string g_stream_text;
+static std::string g_stream_status = "Idle";
+static void set_stream_status(const std::string &status) {
+    std::lock_guard<std::mutex> streamLock(g_stream_mutex);
+    g_stream_status = status;
+}
 static int g_active_threads = 4;
 static std::string g_last_error = "No model load attempt yet.";
 static jstring localai_new_jstring(JNIEnv * env, const std::string & value) {
@@ -119,11 +124,13 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring jprompt, jint maxTokens, jfloat temperature) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_model || !g_ctx || !g_vocab) return env->NewStringUTF("No model is loaded.");
-    { std::lock_guard<std::mutex> streamLock(g_stream_mutex); g_stream_text.clear(); }
+    const auto requestStart = std::chrono::steady_clock::now();
+    { std::lock_guard<std::mutex> streamLock(g_stream_mutex); g_stream_text.clear(); g_stream_status = "Preparing request"; }
     const char *raw = env->GetStringUTFChars(jprompt, nullptr);
     if (!raw) return env->NewStringUTF("Unable to read prompt.");
     std::string prompt(raw);
     env->ReleaseStringUTFChars(jprompt, raw);
+    set_stream_status("Applying model chat template");
     const char *chatTemplate = llama_model_chat_template(g_model, nullptr);
     if (chatTemplate) {
         llama_chat_message message = {"user", prompt.c_str()};
@@ -137,6 +144,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
             if (formattedSize > 0) prompt.assign(formatted.data(), (size_t)formattedSize);
         }
     }
+    set_stream_status("Tokenizing prompt");
     llama_memory_clear(llama_get_memory(g_ctx), true);
     std::vector<llama_token> tokens(prompt.size() + 16);
     int32_t count = llama_tokenize(g_vocab, prompt.c_str(), (int32_t)prompt.size(), tokens.data(), (int32_t)tokens.size(), true, true);
@@ -151,6 +159,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     const int availablePrompt = (int)contextSize - maxOutput - 8;
     if (availablePrompt < 32) return env->NewStringUTF("Model context is too small for this response.");
     if (count > availablePrompt) { tokens.erase(tokens.begin(), tokens.begin() + (count - availablePrompt)); count = (int32_t)tokens.size(); }
+    set_stream_status("Prefilling prompt: 0/" + std::to_string(count) + " tokens");
     llama_batch batch = llama_batch_init(256, 0, 1);
     if (!batch.token) return env->NewStringUTF("Unable to allocate prompt batch. Reduce context length or free memory.");
     int nPast = 0;
@@ -171,6 +180,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
             return env->NewStringUTF("Model could not process this prompt. Try fewer tokens or a smaller context.");
         }
         nPast = end;
+        set_stream_status("Prefilling prompt: " + std::to_string(nPast) + "/" + std::to_string(count) + " tokens");
     }
     const double prefillMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prefillStart).count();
     llama_sampler *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
@@ -182,10 +192,12 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(1234));
     }
+    set_stream_status("Starting first token");
     const auto decodeStart = std::chrono::steady_clock::now();
     std::string output;
     const int limit = maxOutput;
     int generatedTokens = 0;
+    double firstTokenMs = -1.0;
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         llama_sampler_accept(sampler, token);
@@ -194,7 +206,8 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         int n = llama_token_to_piece(g_vocab, token, piece, sizeof(piece), 0, true);
         if (n < 0) continue;
         output.append(piece, (size_t)n);
-        { std::lock_guard<std::mutex> streamLock(g_stream_mutex); g_stream_text = output; }
+        if (generatedTokens == 0) firstTokenMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - requestStart).count();
+        { std::lock_guard<std::mutex> streamLock(g_stream_mutex); g_stream_text.append(piece, (size_t)n); g_stream_status = "Generating tokens: " + std::to_string(generatedTokens + 1); }
         ++generatedTokens;
         batch.n_tokens = 1;
         batch.token[0] = token;
@@ -204,11 +217,13 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         batch.logits[0] = true;
         if (llama_decode(g_ctx, batch) != 0) break;
     }
+    set_stream_status("Finalizing response");
     const double decodeSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - decodeStart).count();
     const double tokensPerSecond = decodeSeconds > 0.0 ? generatedTokens / decodeSeconds : 0.0;
-    __android_log_print(ANDROID_LOG_INFO, "LocalAI-Benchmark", "prompt_tokens=%d prefill_ms=%.1f decode_tokens=%d decode_seconds=%.3f tokens_per_second=%.2f threads=%d batch=512 ubatch=256", count, prefillMs, generatedTokens, decodeSeconds, tokensPerSecond, g_active_threads);
+    __android_log_print(ANDROID_LOG_INFO, "LocalAI-Benchmark", "prompt_tokens=%d prefill_ms=%.1f first_token_ms=%.1f decode_tokens=%d decode_seconds=%.3f tokens_per_second=%.2f threads=%d batch=512 ubatch=256", count, prefillMs, firstTokenMs, generatedTokens, decodeSeconds, tokensPerSecond, g_active_threads);
     llama_sampler_free(sampler);
     llama_batch_free(batch);
+    set_stream_status("Complete");
     return localai_new_jstring(env, output);
 }
 
@@ -216,6 +231,12 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_akib_localai_LlamaEngine_nativeGetStreamText(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> streamLock(g_stream_mutex);
     return localai_new_jstring(env, g_stream_text);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_akib_localai_LlamaEngine_nativeGetStreamStatus(JNIEnv *env, jobject) {
+    std::lock_guard<std::mutex> streamLock(g_stream_mutex);
+    return localai_new_jstring(env, g_stream_status);
 }
 
 extern "C" JNIEXPORT void JNICALL
