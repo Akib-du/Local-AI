@@ -484,13 +484,26 @@ private fun LocalAIApp() {
                                     if (shouldSearch && sources.isNotEmpty()) activityStatus = "Reviewing search results…"
                                     activityStatus = "Thinking…"
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.takeLast(12).joinToString("\n") { it.body.take(2500) }).coerceAtLeast(0) }
-                                    val conversationPrompt = messages.takeLast(6).joinToString("\n") { if (it.user) "User: ${it.body.take(1200)}" else "Assistant: ${it.body.take(1200)}" } + "\nAssistant:"
-                                    val rawAugmentedPrompt = if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(4).mapIndexed { index, source -> "[${index+1}] ${source.title.take(160)} — ${source.snippet.take(240)} URL: ${source.url}" }.joinToString("\n")
-                                    val augmentedPrompt = if (rawAugmentedPrompt.length > 6000) rawAugmentedPrompt.takeLast(6000) else rawAugmentedPrompt
+                                    val isSimpleGreeting = userPrompt.trim().matches(Regex("(?i)(hi|hello|hey|hello there|hey there|good morning|good afternoon|good evening|how are you)[!.? ]*"))
+                                    // Keep the prompt short on ordinary chats to reduce CPU prefill time on mobile.
+                                    val recentMessages = messages.takeLast(if (isSimpleGreeting) 2 else 4)
+                                    val conversationPrompt = recentMessages.joinToString("\n") {
+                                        val limit = if (isSimpleGreeting) 240 else 700
+                                        if (it.user) "User: ${it.body.take(limit)}" else "Assistant: ${it.body.take(limit)}"
+                                    } + "\nAssistant:"
+                                    val rawAugmentedPrompt = if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(3).mapIndexed { index, source -> "[${index+1}] ${source.title.take(120)} — ${source.snippet.take(180)} URL: ${source.url}" }.joinToString("\n")
+                                    val augmentedPrompt = if (rawAugmentedPrompt.length > 3200) rawAugmentedPrompt.takeLast(3200) else rawAugmentedPrompt
+                                    val responseTokenLimit = when {
+                                        imageForPrompt.isNotBlank() -> maxTokens.coerceIn(64, 256)
+                                        isSimpleGreeting -> 48
+                                        sources.isNotEmpty() -> maxTokens.coerceIn(96, 256)
+                                        else -> maxTokens.coerceIn(96, 256)
+                                    }
+                                    activityStatus = "Preparing prompt…"
                                     activityStatus = "Generating response…"
                                     val generated = withContext(Dispatchers.IO) { runCatching {
-                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, maxTokens.coerceAtMost(384), temperature)
-                                        else engine.generate(augmentedPrompt, maxTokens.coerceAtMost(384), temperature)
+                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, responseTokenLimit, temperature)
+                                        else engine.generate(augmentedPrompt, responseTokenLimit, temperature)
                                     }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") } }
                                     if (imageForPrompt.isNotBlank()) { selectedImagePath = ""; selectedImageName = "" }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
