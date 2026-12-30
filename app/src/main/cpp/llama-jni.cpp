@@ -263,13 +263,25 @@ Java_com_akib_localai_LlamaEngine_nativeGenerateWithImage(JNIEnv *env, jobject, 
             if (n > 0) prompt.assign(formatted.data(), (size_t)n);
         }
     }
-    mtmd_bitmap * bitmap = mtmd_helper_bitmap_init_from_file(g_mtmd, imagePath.c_str());
-    if (!bitmap) return env->NewStringUTF("Could not decode image. Try JPEG or PNG.");
+    mtmd_helper_init_opt imageOpts = mtmd_helper_init_opt_default();
+    mtmd_helper_bitmap_wrapper image = mtmd_helper_bitmap_init_from_file(
+        g_mtmd, imagePath.c_str(), false, imageOpts);
+    mtmd_bitmap * bitmap = image.bitmap;
+    if (!bitmap) {
+        if (image.video_ctx) mtmd_helper_video_free(image.video_ctx);
+        return env->NewStringUTF("Could not decode image. Try JPEG or PNG.");
+    }
     mtmd_input_text input = {prompt.c_str(), true, true};
     mtmd_input_chunks * chunks = mtmd_input_chunks_init();
+    if (!chunks) {
+        mtmd_bitmap_free(bitmap);
+        if (image.video_ctx) mtmd_helper_video_free(image.video_ctx);
+        return env->NewStringUTF("Could not allocate vision input.");
+    }
     const mtmd_bitmap * bitmaps[] = {bitmap};
     int rc = mtmd_tokenize(g_mtmd, chunks, &input, bitmaps, 1);
     mtmd_bitmap_free(bitmap);
+    if (image.video_ctx) mtmd_helper_video_free(image.video_ctx);
     if (rc != 0) {
         mtmd_input_chunks_free(chunks);
         return env->NewStringUTF("Vision preprocessing failed. Check that the mmproj matches this model.");
