@@ -1,4 +1,4 @@
-name: Android ARM64 build
+name: Android ARM64 build # rebuild after native API compatibility fix
 on:
   push:
     branches: [main]
