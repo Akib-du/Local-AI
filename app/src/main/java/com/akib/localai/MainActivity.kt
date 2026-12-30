@@ -512,9 +512,9 @@ private fun LocalAIApp() {
                                         if (imageForPrompt.isNotBlank()) withContext(Dispatchers.IO) {
                                             engine.generateWithImage(augmentedPrompt, imageForPrompt, responseTokenLimit, temperature)
                                         } else {
-                                            engine.generateStreaming(augmentedPrompt, responseTokenLimit, temperature) { partial ->
+                                            engine.generateStreaming(augmentedPrompt, responseTokenLimit, temperature) { partial, nativeStatus ->
                                                 if (assistantIndex in messages.indices) messages[assistantIndex] = Message(partial, false)
-                                                activityStatus = if (partial.isBlank()) "Generating first token…" else "Generating · " + partial.trim().split(Regex("\\s+")).size + " words…"
+                                                activityStatus = if (partial.isBlank()) nativeStatus.ifBlank { "Starting inference…" } else nativeStatus + " · " + partial.trim().split(Regex("\\s+")).size + " words"
                                             }
                                         }
                                     }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") }
