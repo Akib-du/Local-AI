@@ -288,7 +288,6 @@ private fun LocalAIApp() {
                                     messages.add(Message(generated + sourceFooter, false))
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     persistHistory()
-                                }
                                     } catch (e: Exception) {
                                         messages.add(Message("Inference error: " + (e.message ?: "unknown error"), false))
                                         persistHistory()
