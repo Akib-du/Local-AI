@@ -17,11 +17,36 @@ FetchContent_Declare(llama_cpp
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(llama_cpp)
-
-# llama.cpp does not add tools/mtmd when the common/tools bundle is disabled.
-# Build the standalone mtmd library explicitly and keep its CLI targets out of ALL.
-add_subdirectory(${llama_cpp_SOURCE_DIR}/tools/mtmd ${CMAKE_CURRENT_BINARY_DIR}/llama-mtmd)
-set_property(TARGET llama-llava-cli llama-gemma3-cli llama-minicpmv-cli llama-qwen2vl-cli llama-mtmd-cli PROPERTY EXCLUDE_FROM_ALL TRUE)
+# Build libmtmd directly without enabling the upstream CLI tool suite.
+set(MTMD_DIR ${llama_cpp_SOURCE_DIR}/tools/mtmd)
+add_library(mtmd STATIC
+    ${MTMD_DIR}/mtmd.cpp
+    ${MTMD_DIR}/mtmd-audio.cpp
+    ${MTMD_DIR}/mtmd-helper.cpp
+    ${MTMD_DIR}/clip.cpp
+    ${MTMD_DIR}/models/cogvlm.cpp
+    ${MTMD_DIR}/models/conformer.cpp
+    ${MTMD_DIR}/models/glm4v.cpp
+    ${MTMD_DIR}/models/internvl.cpp
+    ${MTMD_DIR}/models/kimivl.cpp
+    ${MTMD_DIR}/models/kimik25.cpp
+    ${MTMD_DIR}/models/nemotron-v2-vl.cpp
+    ${MTMD_DIR}/models/llama4.cpp
+    ${MTMD_DIR}/models/llava.cpp
+    ${MTMD_DIR}/models/minicpmv.cpp
+    ${MTMD_DIR}/models/paddleocr.cpp
+    ${MTMD_DIR}/models/pixtral.cpp
+    ${MTMD_DIR}/models/qwen2vl.cpp
+    ${MTMD_DIR}/models/qwen3vl.cpp
+    ${MTMD_DIR}/models/siglip.cpp
+    ${MTMD_DIR}/models/whisper-enc.cpp
+    ${MTMD_DIR}/models/mobilenetv5.cpp
+    ${MTMD_DIR}/models/youtuvl.cpp
+)
+target_include_directories(mtmd PUBLIC ${MTMD_DIR} PRIVATE ${llama_cpp_SOURCE_DIR} ${llama_cpp_SOURCE_DIR}/vendor)
+target_compile_features(mtmd PRIVATE cxx_std_17)
+target_link_libraries(mtmd PUBLIC llama ggml PRIVATE android)
 add_library(localai SHARED llama-jni.cpp)
+target_include_directories(localai PRIVATE ${MTMD_DIR})
 find_library(android-log log)
 target_link_libraries(localai PRIVATE llama mtmd ${android-log})
