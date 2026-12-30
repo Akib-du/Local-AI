@@ -339,19 +339,10 @@ private fun LocalAIApp() {
             topBar = {
                 TopAppBar(
                     title = { Column { Text(if (page == Page.Chat) "Local AI" else page.label, fontWeight = FontWeight.SemiBold); Text(if (modelLoadInProgress) "Restoring saved model…" else if (selectedModel.isBlank() || !engineReady) "No model loaded" else selectedModel, fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) } },
-                    navigationIcon = { IconButton(onClick = { drawer = true }) { Icon(Icons.Outlined.Menu, "Navigation") } },
+                    navigationIcon = { IconButton(onClick = { scope.launch { drawerState.open() } }) { Icon(Icons.Outlined.Menu, "Open side panel") } },
                     actions = { IconButton(onClick = { page = Page.Models }) { Icon(Icons.Outlined.Memory, "Models") } }
                 )
             },
-            bottomBar = {
-                NavigationBar {
-                    listOf(Page.Chat, Page.Chats, Page.Files, Page.Settings).forEach { item ->
-                        NavigationBarItem(selected = page == item, onClick = { page = item }, icon = {
-                            Icon(when(item) { Page.Chat -> Icons.Outlined.ChatBubbleOutline; Page.Chats -> Icons.Outlined.History; Page.Files -> Icons.Outlined.FolderOpen; else -> Icons.Outlined.Settings }, item.label)
-                        }, label = { Text(item.label) })
-                    }
-                }
-            }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
@@ -447,15 +438,6 @@ private fun LocalAIApp() {
                         onImport = { page = Page.Models }
                     )
                     Page.About -> AboutPage()
-                }
-                if (drawer) {
-                    AlertDialog(onDismissRequest = { drawer = false }, title = { Text("Local AI") }, text = {
-                        Column {
-                            listOf(Page.Chat, Page.Chats, Page.Documents, Page.Models, Page.Downloads, Page.Settings, Page.About).forEach { item ->
-                                TextButton(onClick = { page = item; drawer = false }, modifier = Modifier.fillMaxWidth()) { Text(item.label, modifier = Modifier.fillMaxWidth()) }
-                            }
-                        }
-                    }, confirmButton = { TextButton(onClick = { drawer = false }) { Text("Close") } })
                 }
                 if (showImportDialog) {
                     AlertDialog(
