@@ -1,47 +1,111 @@
 package com.akib.localai
 
+import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.net.URLDecoder
 
-data class WebSource(val title: String, val url: String, val snippet: String)
+data class WebSource(val title: String, val url: String, val snippet: String, val provider: String = "DuckDuckGo")
 
 object WebSearchService {
+    private const val MAX_RESULTS = 6
+    private const val MAX_BODY = 768_000
+
     fun search(query: String): List<WebSource> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val connection = URL("https://html.duckduckgo.com/html/?q=$encoded").openConnection() as HttpURLConnection
-        connection.connectTimeout = 8000
-        connection.readTimeout = 12000
-        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) LocalAI/1.0")
+        require(query.isNotBlank()) { "Enter a search query." }
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val failures = mutableListOf<String>()
         try {
-            if (connection.responseCode !in 200..299) return emptyList()
-            val html = connection.inputStream.bufferedReader().use { reader ->
-                val buffer = CharArray(8192)
-                val output = StringBuilder()
-                while (output.length < 512_000) {
-                    val count = reader.read(buffer, 0, minOf(buffer.size, 512_000 - output.length))
-                    if (count < 0) break
-                    output.append(buffer, 0, count)
-                }
-                output.toString()
-            }
-            val blocks = Regex("(?is)<div[^>]+class=\"result[^\"]*\"[^>]*>(.*?)</div>\\s*</div>").findAll(html)
-            val results = mutableListOf<WebSource>()
-            for (block in blocks) {
-                val part = block.groupValues[1]
-                val link = Regex("(?is)<a[^>]+class=\"result__a\"[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>").find(part) ?: continue
-                val rawUrl = link.groupValues[1]
-                val target = Regex("[?&]uddg=([^&]+)").find(rawUrl)?.groupValues?.get(1)?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() } ?: rawUrl
-                val snippet = Regex("(?is)class=\"result__snippet\"[^>]*>(.*?)</").find(part)?.groupValues?.get(1).orEmpty()
-                results.add(WebSource(clean(link.groupValues[2]), target, clean(snippet)))
-                if (results.size >= 6) break
-            }
-            return results
-        } finally { connection.disconnect() }
+            val results = searchDuckDuckGo(encoded)
+            if (results.isNotEmpty()) return results
+            failures += "DuckDuckGo returned no parseable results"
+        } catch (e: Exception) {
+            failures += "DuckDuckGo: ${e.message ?: e.javaClass.simpleName}"
+        }
+        try {
+            val results = searchBingRss(encoded)
+            if (results.isNotEmpty()) return results
+            failures += "Bing returned no results"
+        } catch (e: Exception) {
+            failures += "Bing: ${e.message ?: e.javaClass.simpleName}"
+        }
+        throw IOException("Web search failed. " + failures.joinToString(" · ").take(260))
     }
-    private fun clean(value: String): String = value.replace(Regex("(?is)<[^>]+>"), " ")
-        .replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'")
-        .replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'")
-        .replace(Regex("\\s+"), " ").trim()
+
+    private fun searchDuckDuckGo(encoded: String): List<WebSource> {
+        val html = request("https://html.duckduckgo.com/html/?q=$encoded")
+        val doc = Jsoup.parse(html)
+        return doc.select(".result").mapNotNull { block ->
+            val anchor = block.selectFirst("a.result__a") ?: return@mapNotNull null
+            val target = resolveDuckUrl(anchor.attr("href"))
+            val title = anchor.text().trim()
+            if (!validResult(title, target)) return@mapNotNull null
+            val snippet = block.selectFirst(".result__snippet")?.text()?.trim().orEmpty()
+            WebSource(title.take(180), target, snippet.take(500), "DuckDuckGo")
+        }.distinctBy { it.url }.take(MAX_RESULTS)
+    }
+
+    private fun searchBingRss(encoded: String): List<WebSource> {
+        val xml = request("https://www.bing.com/search?format=rss&q=$encoded")
+        val doc = Jsoup.parse(xml, "", Parser.xmlParser())
+        return doc.select("item").mapNotNull { item ->
+            val title = item.selectFirst("title")?.text()?.trim().orEmpty()
+            val target = item.selectFirst("link")?.text()?.trim().orEmpty()
+            val snippet = item.selectFirst("description")?.text()?.trim().orEmpty()
+            if (!validResult(title, target)) return@mapNotNull null
+            WebSource(title.take(180), target, snippet.take(500), "Bing")
+        }.distinctBy { it.url }.take(MAX_RESULTS)
+    }
+
+    private fun request(address: String): String {
+        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 10000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            setRequestProperty("Accept", "text/html,application/rss+xml,application/xml;q=0.9,*/*;q=0.8")
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code")
+            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val out = StringBuilder()
+                val buffer = CharArray(8192)
+                while (out.length < MAX_BODY) {
+                    val n = reader.read(buffer, 0, minOf(buffer.size, MAX_BODY - out.length))
+                    if (n < 0) break
+                    out.append(buffer, 0, n)
+                }
+                out.toString()
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun resolveDuckUrl(raw: String): String {
+        val absolute = when {
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("/") -> "https://duckduckgo.com$raw"
+            else -> raw
+        }
+        val parsed = runCatching { URL(absolute) }.getOrNull() ?: return absolute
+        if (parsed.host.endsWith("duckduckgo.com", true)) {
+            val target = parsed.query?.split("&")?.firstOrNull { it.startsWith("uddg=") }
+                ?.substringAfter("uddg=")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            if (!target.isNullOrBlank()) return target
+        }
+        return absolute
+    }
+
+    private fun validResult(title: String, address: String): Boolean {
+        if (title.isBlank()) return false
+        val uri = runCatching { URL(address) }.getOrNull() ?: return false
+        return (uri.protocol == "http" || uri.protocol == "https") &&
+            uri.host.isNotBlank() && !uri.host.endsWith("duckduckgo.com", true) &&
+            !uri.host.endsWith("bing.com", true)
+    }
 }
