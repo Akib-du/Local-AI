@@ -122,7 +122,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     const int availablePrompt = (int)contextSize - maxOutput - 8;
     if (availablePrompt < 32) return env->NewStringUTF("Model context is too small for this response.");
     if (count > availablePrompt) { tokens.erase(tokens.begin(), tokens.begin() + (count - availablePrompt)); count = (int32_t)tokens.size(); }
-    llama_batch batch = llama_batch_init(std::min(count, 256), 0, 1);
+    llama_batch batch = llama_batch_init(count, 0, 1);
     if (!batch.token) return env->NewStringUTF("Unable to allocate prompt batch. Reduce context length or free memory.");
     batch.n_tokens = count;
     for (int i = 0; i < count; ++i) {
@@ -138,6 +138,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     }
     int nPast = count;
     llama_sampler *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (!sampler) { llama_batch_free(batch); return env->NewStringUTF("Could not allocate sampler."); }
     if (temperature <= 0.001f) {
         llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
     } else {
