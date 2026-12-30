@@ -4,6 +4,7 @@
 #include <vector>
 #include <mutex>
 #include <algorithm>
+#include <cstdint>
 #include <sys/stat.h>
 #include "llama.h"
 #include "mtmd.h"
