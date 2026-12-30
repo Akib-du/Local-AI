@@ -260,6 +260,7 @@ private fun LocalAIApp() {
                             } else {
                                 isGenerating = true
                                 scope.launch {
+                                    try {
                                     val shouldSearch = searchEnabled || (autoSearch && Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
@@ -275,8 +276,14 @@ private fun LocalAIApp() {
                                     messages.add(Message(generated + sourceFooter, false))
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     persistHistory()
-                                    isGenerating = false
                                 }
+                                    } catch (e: Exception) {
+                                        messages.add(Message("Inference error: " + (e.message ?: "unknown error"), false))
+                                        persistHistory()
+                                    } finally {
+                                        isGenerating = false
+                                    }
+
                             }
                         }
                     }, search = {
