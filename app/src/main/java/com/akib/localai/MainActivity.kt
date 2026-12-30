@@ -23,6 +23,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.work.*
+import java.util.UUID
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +43,7 @@ import java.util.Locale
 
 private enum class Page(val label: String) {
     Chat("Chat"), Chats("Chats"), Files("Files"), Settings("Settings"),
-    Models("Model manager"), Documents("Documents"), About("About")
+    Models("Model manager"), Downloads("Downloads"), Documents("Documents"), About("About")
 }
 private data class Message(val body: String, val user: Boolean)
 private data class LocalModel(val name: String, val path: String, val size: Long, val quant: String, val context: Int)
@@ -79,12 +82,39 @@ private fun LocalAIApp() {
     val messages = remember { mutableStateListOf<Message>() }
     val models = remember { mutableStateListOf<LocalModel>() }
     val chats = remember { mutableStateListOf<String>() }
+    val downloadInfos by remember { WorkManager.getInstance(context).getWorkInfosByTagFlow(ModelDownloadWorker.TAG) }.collectAsState(initial = emptyList())
+    val handledDownloads = remember { mutableSetOf<UUID>() }
+
+    fun enqueueModelDownload(repo: String, file: String) {
+        val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
+            .setInputData(workDataOf(ModelDownloadWorker.KEY_REPO to repo, ModelDownloadWorker.KEY_FILE to file))
+            .addTag(ModelDownloadWorker.TAG)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork("model:$repo/$file", ExistingWorkPolicy.KEEP, request)
+        page = Page.Downloads
+        notice = "Download queued: $file"
+    }
     val docs = remember { mutableStateListOf<String>() }
 
     fun persistHistory() {
         val arr = JSONArray()
         messages.forEach { arr.put(JSONObject().put("body", it.body).put("user", it.user)) }
         prefs.edit().putString("messages", arr.toString()).apply()
+    }
+    LaunchedEffect(downloadInfos) {
+        downloadInfos.filter { it.state == WorkInfo.State.SUCCEEDED && handledDownloads.add(it.id) }.forEach { info ->
+            val path = info.outputData.getString(ModelDownloadWorker.KEY_PATH)
+            if (!path.isNullOrBlank()) runCatching { readModel(File(path)) }.onSuccess { model ->
+                if (models.none { it.path == model.path }) models.add(model)
+                notice = "Downloaded ${model.name} · ${formatBytes(model.size)}"
+            }.onFailure { notice = it.message ?: "Downloaded model could not be indexed" }
+        }
+    }
+    LaunchedEffect(notice) {
+        if (notice.isNotBlank()) {
+            delay(3200)
+            notice = ""
+        }
     }
     LaunchedEffect(Unit) {
         runCatching {
@@ -204,8 +234,9 @@ private fun LocalAIApp() {
                     }, createDoc = { pdfSaver.launch("Conversation.pdf") })
                     Page.Chats -> ChatsPage(chats, historyQuery, { historyQuery = it }, onOpen = { page = Page.Chat }, onDelete = { chats.remove(it); saveStringList(prefs, "chat_titles", chats) })
                     Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
+                    Page.Downloads -> DownloadsPage(downloadInfos, onCancel = { WorkManager.getInstance(context).cancelWorkById(it) })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
-                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onDownloaded = { file -> val m = readModel(file); models.removeAll { it.path == m.path }; models.add(m); notice = "Downloaded ${m.name} · ${formatBytes(m.size)}" }, onActivate = { model ->
+                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
                         notice = "Loading ${model.name}…"
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { runCatching { engine.load(model.path, contextLimit.coerceAtLeast(2048), 0, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)) }.getOrDefault(false) }
@@ -222,7 +253,7 @@ private fun LocalAIApp() {
                 if (drawer) {
                     AlertDialog(onDismissRequest = { drawer = false }, title = { Text("Local AI") }, text = {
                         Column {
-                            listOf(Page.Chat, Page.Chats, Page.Documents, Page.Models, Page.Settings, Page.About).forEach { item ->
+                            listOf(Page.Chat, Page.Chats, Page.Documents, Page.Models, Page.Downloads, Page.Settings, Page.About).forEach { item ->
                                 TextButton(onClick = { page = item; drawer = false }, modifier = Modifier.fillMaxWidth()) { Text(item.label, modifier = Modifier.fillMaxWidth()) }
                             }
                         }
@@ -285,11 +316,11 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
 }
 
 @Composable
-private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onDownloaded: (File) -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
+private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onDownload: (String, String) -> Unit, onOpenDownloads: () -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
     val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().padding(18.dp)) {
-        Text("Model manager", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) { Text("Model manager", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); OutlinedButton(onClick = onOpenDownloads) { Icon(Icons.Outlined.Download, null); Spacer(Modifier.width(4.dp)); Text("Downloads") } }
         TabRow(selectedTabIndex = tab) { Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Installed") }); Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Model sources") }) }
         if (tab == 0) {
             if (models.isEmpty()) EmptyState("No models installed", "Import a GGUF file from your device.")
@@ -334,7 +365,7 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
                                         downloaded.onSuccess { onDownloaded(it); status = "Download complete." }.onFailure { status = it.message ?: "Download failed" }
                                         busy = false
                                     }
-                                }, enabled = !busy) { Text("Download") }
+                                }) { Text("Download") }
                             }
                         }
                     }
