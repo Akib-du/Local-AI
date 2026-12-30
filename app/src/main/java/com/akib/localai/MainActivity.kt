@@ -193,7 +193,7 @@ private fun LocalAIApp() {
                     Page.Chats -> ChatsPage(chats, historyQuery, { historyQuery = it }, onOpen = { page = Page.Chat }, onDelete = { chats.remove(it); saveStringList(prefs, "chat_titles", chats) })
                     Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
-                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onActivate = { model ->
+                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onDownloaded = { file -> val m = readModel(file); models.removeAll { it.path == m.path }; models.add(m); notice = "Downloaded ${m.name} · ${formatBytes(m.size)}" }, onActivate = { model ->
                         notice = "Loading ${model.name}…"
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { runCatching { engine.load(model.path, model.context.coerceAtLeast(2048), 0, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)) }.getOrDefault(false) }
@@ -274,7 +274,7 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
 }
 
 @Composable
-private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
+private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onDownloaded: (File) -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
     val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().padding(18.dp)) {
@@ -292,10 +292,45 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
             }
             Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("Import GGUF model") }
         } else {
-            Text("Browse repositories in your browser. Download a GGUF file, then import it from storage.", Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.secondary)
-            OutlinedButton(onClick = { openUrl(context, "https://huggingface.co/models?library=gguf") }, modifier = Modifier.fillMaxWidth()) { Text("Hugging Face · GGUF models") }
-            OutlinedButton(onClick = { openUrl(context, "https://modelscope.cn/models?tasks=text-generation") }, modifier = Modifier.fillMaxWidth()) { Text("ModelScope") }
-            Text("Repository browsing is currently external; in-app search and direct downloads are not yet wired.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            var query by remember { mutableStateOf("Qwen 3") }
+            var results by remember { mutableStateOf<List<HfModel>>(emptyList()) }
+            var busy by remember { mutableStateOf(false) }
+            var status by remember { mutableStateOf("") }
+            val scope = rememberCoroutineScope()
+            OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search Hugging Face GGUF models") })
+            Button(onClick = {
+                busy = true; status = "Searching…"
+                scope.launch {
+                    val found = withContext(Dispatchers.IO) { runCatching { HuggingFaceRepository.search(query) } }
+                    found.onSuccess { results = it; status = if (it.isEmpty()) "No GGUF repositories found." else "${it.size} repositories found." }
+                        .onFailure { status = it.message ?: "Search failed" }
+                    busy = false
+                }
+            }, enabled = query.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Searching…" else "Search") }
+            Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            LazyColumn(Modifier.weight(1f)) {
+                items(results) { repo ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text(repo.id, fontWeight = FontWeight.SemiBold)
+                        if (repo.files.isEmpty()) Text("No GGUF files listed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                        repo.files.take(5).forEach { file ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(file, Modifier.weight(1f), fontSize = 11.sp, maxLines = 2)
+                                TextButton(onClick = {
+                                    busy = true; status = "Downloading $file…"
+                                    scope.launch {
+                                        val downloaded = withContext(Dispatchers.IO) { runCatching { HuggingFaceRepository.download(repo.id, file, File(context.filesDir, "models")) } }
+                                        downloaded.onSuccess { onDownloaded(it); status = "Download complete." }.onFailure { status = it.message ?: "Download failed" }
+                                        busy = false
+                                    }
+                                }, enabled = !busy) { Text("Download") }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            OutlinedButton(onClick = { openUrl(context, "https://modelscope.cn/models?tasks=text-generation") }, modifier = Modifier.fillMaxWidth()) { Text("Browse ModelScope") }
         }
     }
 }
