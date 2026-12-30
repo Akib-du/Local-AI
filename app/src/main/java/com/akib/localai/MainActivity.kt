@@ -359,12 +359,8 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(file, Modifier.weight(1f), fontSize = 11.sp, maxLines = 2)
                                 TextButton(onClick = {
-                                    busy = true; status = "Downloading $file…"
-                                    scope.launch {
-                                        val downloaded = withContext(Dispatchers.IO) { runCatching { HuggingFaceRepository.download(repo.id, file, File(context.filesDir, "models")) } }
-                                        downloaded.onSuccess { onDownloaded(it); status = "Download complete." }.onFailure { status = it.message ?: "Download failed" }
-                                        busy = false
-                                    }
+                                    onDownload(repo.id, file)
+                                    status = "Added to background download manager."
                                 }) { Text("Download") }
                             }
                         }
