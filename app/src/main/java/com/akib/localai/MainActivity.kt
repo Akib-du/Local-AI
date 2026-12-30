@@ -249,7 +249,8 @@ private fun LocalAIApp() {
                     Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, send = {
                         if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
-                            messages.add(Message(userPrompt, true))
+                            val imageForPrompt = selectedImagePath
+                            messages.add(Message(userPrompt + if (imageForPrompt.isNotBlank()) "\n[Image attached: $selectedImageName]" else "", true))
                             chats.add(0, userPrompt.take(48))
                             saveStringList(prefs, "chat_titles", chats)
                             persistHistory()
@@ -287,8 +288,8 @@ private fun LocalAIApp() {
                             val ok = withContext(Dispatchers.IO) {
                                 val threads = minOf(4, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
                                 val requestedContext = contextLimit.coerceAtLeast(2048)
-                                val firstTry = runCatching { engine.load(model.path, requestedContext, 0, threads) }.getOrDefault(false)
-                                if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, 2048, 0, threads) }.getOrDefault(false)
+                                val firstTry = runCatching { engine.load(model.path, model.mmprojPath ?: "", requestedContext, 0, threads) }.getOrDefault(false)
+                                if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
                             }
                             if (ok) {
                                 selectedModel = model.name; engineReady = true
