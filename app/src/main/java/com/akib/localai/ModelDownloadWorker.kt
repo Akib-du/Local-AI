@@ -66,7 +66,7 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
                             output.write(buffer, 0, n)
                             downloaded += n
                             val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 99) else 0
-                            setProgress(Data.Builder().putInt("progress", percent).putLong("downloaded", downloaded).putLong("total", total).build())
+                            setProgress(Data.Builder().putString(KEY_FILE, fileName).putInt("progress", percent).putLong("downloaded", downloaded).putLong("total", total).build())
                             setForeground(foregroundInfo("Downloading $fileName · $percent%", percent, total > 0))
                         }
                     }
@@ -84,7 +84,7 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
                 partial.copyTo(target, overwrite = true)
                 partial.delete()
             }
-            Result.success(Data.Builder().putString(KEY_PATH, target.absolutePath).build())
+            Result.success(Data.Builder().putString(KEY_PATH, target.absolutePath).putString(KEY_FILE, fileName).build())
         } catch (e: InterruptedException) {
             Result.failure()
         } catch (e: Exception) {
