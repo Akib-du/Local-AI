@@ -231,8 +231,8 @@ private fun LocalAIApp() {
                 modelLoadInProgress = true
                 notice = "Restoring saved model: " + model.name
                 val restored = withContext(Dispatchers.IO) {
-                    val threads = minOf(3, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
-                    val requested = contextLimit.coerceIn(2048, 4096)
+                    val threads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+                    val requested = 2048
                     val first = runCatching { engine.load(model.path, model.mmprojPath ?: "", requested, 0, threads) }.getOrDefault(false)
                     if (first || requested <= 2048) first else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
                 }
@@ -472,8 +472,8 @@ private fun LocalAIApp() {
                         scope.launch {
                             try {
                                 val ok = withContext(Dispatchers.IO) {
-                                    val threads = minOf(3, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
-                                    val requestedContext = contextLimit.coerceIn(2048, 4096)
+                                    val threads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+                                    val requestedContext = 2048
                                     val firstTry = runCatching { engine.load(model.path, model.mmprojPath ?: "", requestedContext, 0, threads) }.getOrDefault(false)
                                     if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
                                 }
@@ -582,9 +582,9 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Context", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.width(8.dp))
-                    LinearProgressIndicator(progress = { (contextUsed.toFloat() / contextLimit.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp))
+                    LinearProgressIndicator(progress = { (contextUsed.toFloat() / contextLimit.coerceAtLeast(2048)).coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("$contextUsed / $contextLimit tokens · ${(contextUsed * 100 / contextLimit.coerceAtLeast(1)).coerceIn(0,100)}%", fontSize = 11.sp)
+                    Text("$contextUsed / $contextLimit tokens · ${(contextUsed * 100 / contextLimit.coerceAtLeast(2048)).coerceIn(0,100)}%", fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
