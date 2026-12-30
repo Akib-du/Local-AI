@@ -1,6 +1,8 @@
 package com.akib.localai
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Bitmap
@@ -396,7 +398,7 @@ private fun LocalAIApp() {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, send = {
+                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, onEdit = { index, body -> if (index in messages.indices && !messages[index].user) { messages[index] = Message(body, false); persistHistory() } }, onRegenerate = { index -> val userIndex = (index - 1 downTo 0).firstOrNull { messages[it].user }; if (userIndex != null) { val retryPrompt = messages[userIndex].body.substringBefore("\n[Image attached:"); while (messages.size > index) messages.removeAt(messages.lastIndex); persistHistory(); retryPrompt } else null }, send = {
                         if (modelLoadInProgress) { notice = "Your saved model is still loading. Please try again in a moment." } else if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
                             if (currentChatId.isBlank()) {
@@ -426,7 +428,7 @@ private fun LocalAIApp() {
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.takeLast(12).joinToString("\n") { it.body.take(2500) }).coerceAtLeast(0) }
                                     val conversationPrompt = messages.takeLast(6).joinToString("\n") { if (it.user) "User: ${it.body.take(1200)}" else "Assistant: ${it.body.take(1200)}" } + "\nAssistant:"
-                                    val thinkingInstruction = if (thinkingEnabled) "\n[Give a concise user-facing explanation of your approach and key steps at ${thinkingLevel.lowercase()} detail. Do not reveal private internal reasoning.]\n" else ""
+                                    val thinkingInstruction = if (thinkingEnabled) "\n[Before the answer, provide a brief user-facing section titled 'Approach' with 2-4 concise bullets covering the key method, assumptions, or calculation steps at ${thinkingLevel.lowercase()} detail. Then give the answer. Do not reveal hidden chain-of-thought, private deliberation, or token-by-token internal reasoning.]\n" else ""
                                     val rawAugmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(4).mapIndexed { index, source -> "[${index+1}] ${source.title.take(160)} — ${source.snippet.take(240)} URL: ${source.url}" }.joinToString("\n")
                                     val augmentedPrompt = if (rawAugmentedPrompt.length > 6000) rawAugmentedPrompt.takeLast(6000) else rawAugmentedPrompt
                                     val generated = withContext(Dispatchers.IO) { runCatching {
@@ -553,9 +555,14 @@ private fun LocalAIApp() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, contextUsed: Int, generating: Boolean, searchEnabled: Boolean, setSearchEnabled: (Boolean) -> Unit, thinkingEnabled: Boolean, setThinkingEnabled: (Boolean) -> Unit, thinkingLevel: String, setThinkingLevel: (String) -> Unit, attachment: () -> Unit, imageAttachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
+private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, contextUsed: Int, generating: Boolean, searchEnabled: Boolean, setSearchEnabled: (Boolean) -> Unit, thinkingEnabled: Boolean, setThinkingEnabled: (Boolean) -> Unit, thinkingLevel: String, setThinkingLevel: (String) -> Unit, attachment: () -> Unit, imageAttachment: () -> Unit, onEdit: (Int, String) -> Unit, onRegenerate: (Int) -> String?, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
     var plusMenu by remember { mutableStateOf(false) }
     var thinkingMenu by remember { mutableStateOf(false) }
+    var editingIndex by remember { mutableIntStateOf(-1) }
+    var editedResponse by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
         if (messages.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -567,15 +574,32 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
             }
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
-                items(messages) { message ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.user) Arrangement.End else Arrangement.Start) {
+                items(messages.size) { index ->
+                    val message = messages[index]
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.user) Alignment.End else Alignment.Start) {
                         Surface(color = if (message.user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp)) {
                             Text(message.body, Modifier.widthIn(max = 310.dp).padding(14.dp))
+                        }
+                        if (!message.user) {
+                            Row(Modifier.padding(start = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { clipboard.setPrimaryClip(ClipData.newPlainText("Local AI response", message.body)) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.ContentCopy, "Copy response", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary) }
+                                IconButton(onClick = { editingIndex = index; editedResponse = message.body }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Edit, "Edit response", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary) }
+                                IconButton(onClick = { val retry = onRegenerate(index); if (retry != null) { onPrompt(retry); scope.launch { delay(120); send() } } }, enabled = !generating, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Refresh, "Regenerate response", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary) }
+                            }
                         }
                     }
                 }
                 if (generating) item { Text(if (thinkingEnabled) "Thinking · " + thinkingLevel + "…" else "Generating on this device…", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp) }
             }
+        }
+        if (editingIndex >= 0) {
+            AlertDialog(
+                onDismissRequest = { editingIndex = -1 },
+                title = { Text("Edit response") },
+                text = { OutlinedTextField(value = editedResponse, onValueChange = { editedResponse = it }, modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 12) },
+                confirmButton = { TextButton(onClick = { onEdit(editingIndex, editedResponse); editingIndex = -1 }) { Text("Save") } },
+                dismissButton = { TextButton(onClick = { editingIndex = -1 }) { Text("Cancel") } }
+            )
         }
         Surface(tonalElevation = 2.dp) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
