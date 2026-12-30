@@ -27,6 +27,8 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
     if (!g_model) { LOGE("Could not load GGUF model"); return JNI_FALSE; }
     auto ctxParams = llama_context_default_params();
     ctxParams.n_ctx = (uint32_t)std::max(2048, (int)context);
+    ctxParams.n_batch = 256;
+    ctxParams.n_ubatch = 128;
     ctxParams.n_threads = std::max(1, (int)threads);
     ctxParams.n_threads_batch = std::max(1, (int)threads);
     g_ctx = llama_init_from_model(g_model, ctxParams);
