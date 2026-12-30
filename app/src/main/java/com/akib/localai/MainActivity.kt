@@ -76,6 +76,7 @@ private fun LocalAIApp() {
     var cpuThreads by remember { mutableIntStateOf(prefs.getInt("cpu_threads", minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)))) }
     var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", true)) }
     var searchEngine by remember { mutableStateOf(prefs.getString("search_engine", "AUTO") ?: "AUTO") }
+    var exaApiKey by remember { mutableStateOf(decryptSecret(context, prefs.getString("exa_api_key_enc", "") ?: "")) }
     var citations by remember { mutableStateOf(prefs.getBoolean("citations", true)) }
     var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", true)) }
     var thinkingEnabled by remember { mutableStateOf(prefs.getBoolean("thinking_enabled", false)) }
@@ -481,7 +482,7 @@ private fun LocalAIApp() {
                                     val needsCurrentInfo = Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather|who is|prime minister|president)\\b").containsMatchIn(userPrompt)
                                     val shouldSearch = searchEnabled && (userPrompt.startsWith("/search ", true) || (autoSearch && needsCurrentInfo))
                                     if (shouldSearch) activityStatus = "Searching the web…"
-                                    val searchAttempt = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt, searchEngine) } } else Result.success(emptyList())
+                                    val searchAttempt = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt, searchEngine, exaApiKey) } } else Result.success(emptyList())
                                     val sources = searchAttempt.getOrDefault(emptyList())
                                     val searchError = searchAttempt.exceptionOrNull()?.message
                                     if (shouldSearch) {
@@ -631,6 +632,8 @@ private fun LocalAIApp() {
                         setSearch = { value: Boolean -> searchEnabled = value; prefs.edit().putBoolean("search", value).apply() },
                         searchEngine = searchEngine,
                         setSearchEngine = { value: String -> searchEngine = value; prefs.edit().putString("search_engine", value).apply() },
+                        exaApiKey = exaApiKey,
+                        setExaApiKey = { value: String -> exaApiKey = value; prefs.edit().putString("exa_api_key_enc", encryptSecret(context, value)).apply() },
                         auto = autoSearch,
                         setAuto = { value: Boolean -> autoSearch = value; prefs.edit().putBoolean("auto_search", value).apply() },
                         citations = citations,
@@ -939,7 +942,7 @@ private fun DownloadsPage(infos: List<WorkInfo>, onCancel: (UUID) -> Unit) {
 }
 
 @Composable
-private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: Float, setFontScale: (Float) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, cpuThreads: Int, setCpuThreads: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, searchEngine: String, setSearchEngine: (String) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
+private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: Float, setFontScale: (Float) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, cpuThreads: Int, setCpuThreads: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, searchEngine: String, setSearchEngine: (String) -> Unit, exaApiKey: String, setExaApiKey: (String) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
     val appContext = LocalContext.current
     val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val memoryInfo = ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }
@@ -967,21 +970,35 @@ private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: F
         item { SwitchRow("Enable web search", "Use web search in chat when requested", search, setSearch) }
         item {
             Text("Search engine", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
-            Text("Choose a provider. Auto tries DuckDuckGo first and Bing if needed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            Text("Choose a provider. Automatic tries You.com first, then DuckDuckGo. Exa requires your API key.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
             Column {
                 Row(Modifier.fillMaxWidth().clickable { setSearchEngine("AUTO") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = searchEngine == "AUTO", onClick = { setSearchEngine("AUTO") })
-                    Column(Modifier.padding(start = 8.dp)) { Text("Automatic (recommended)"); Text("DuckDuckGo → Bing fallback", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) }
+                    Column(Modifier.padding(start = 8.dp)) { Text("Automatic (recommended)"); Text("You.com → DuckDuckGo fallback", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) }
+                }
+                Row(Modifier.fillMaxWidth().clickable { setSearchEngine("EXA") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = searchEngine == "EXA", onClick = { setSearchEngine("EXA") })
+                    Text("Exa · API key required", modifier = Modifier.padding(start = 8.dp))
+                }
+                Row(Modifier.fillMaxWidth().clickable { setSearchEngine("YOU") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = searchEngine == "YOU", onClick = { setSearchEngine("YOU") })
+                    Text("You.com · Free MCP, no key", modifier = Modifier.padding(start = 8.dp))
                 }
                 Row(Modifier.fillMaxWidth().clickable { setSearchEngine("DUCKDUCKGO") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = searchEngine == "DUCKDUCKGO", onClick = { setSearchEngine("DUCKDUCKGO") })
-                    Text("DuckDuckGo", modifier = Modifier.padding(start = 8.dp))
-                }
-                Row(Modifier.fillMaxWidth().clickable { setSearchEngine("BING") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = searchEngine == "BING", onClick = { setSearchEngine("BING") })
-                    Text("Bing", modifier = Modifier.padding(start = 8.dp))
+                    Text("DuckDuckGo · No key", modifier = Modifier.padding(start = 8.dp))
                 }
             }
+            OutlinedTextField(
+                value = exaApiKey,
+                onValueChange = setExaApiKey,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Exa API key") },
+                placeholder = { Text("Paste Exa API key") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                supportingText = { Text("Stored encrypted on this device. Only used when Exa is selected.", fontSize = 11.sp) }
+            )
         }
         item { SwitchRow("Automatic search", "Search when current information is requested", auto, setAuto) }
         item { SwitchRow("Citations", "Show source references where available", citations, setCitations) }
@@ -1024,6 +1041,42 @@ private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: F
 @Composable private fun SectionTitle(text: String) { Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(vertical = 10.dp)) }
 @Composable private fun SettingRow(title: String, subtitle: String, onClick: () -> Unit) { ListItem(headlineContent = { Text(title) }, supportingContent = { Text(subtitle) }, trailingContent = { Icon(Icons.Outlined.ChevronRight, null) }, modifier = Modifier.clickable(onClick = onClick)) }
 @Composable private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) { ListItem(headlineContent = { Text(title) }, supportingContent = { Text(subtitle) }, trailingContent = { Switch(checked, onChange) }) }
+
+
+private fun encryptSecret(context: Context, value: String): String {
+    if (value.isBlank()) return ""
+    return runCatching {
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias = "local_ai_exa_key"
+        val key = if (keyStore.containsAlias(alias)) keyStore.getKey(alias, null) as java.security.Key else {
+            val generator = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            val spec = android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true).build()
+            generator.init(spec)
+            generator.generateKey()
+        }
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        android.util.Base64.encodeToString(cipher.iv + encrypted, android.util.Base64.NO_WRAP)
+    }.getOrDefault("")
+}
+private fun decryptSecret(context: Context, stored: String): String {
+    if (stored.isBlank()) return ""
+    return runCatching {
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = keyStore.getKey("local_ai_exa_key", null) as java.security.Key
+        val payload = android.util.Base64.decode(stored, android.util.Base64.NO_WRAP)
+        val iv = payload.copyOfRange(0, 12)
+        val encrypted = payload.copyOfRange(12, payload.size)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+        String(cipher.doFinal(encrypted), Charsets.UTF_8)
+    }.getOrDefault("")
+}
 
 private fun copyImageForVision(context: Context, uri: Uri, target: File) {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
