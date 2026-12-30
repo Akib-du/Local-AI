@@ -487,10 +487,15 @@ private fun LocalAIApp() {
                                     val isSimpleGreeting = userPrompt.trim().matches(Regex("(?i)(hi|hello|hey|hello there|hey there|good morning|good afternoon|good evening|how are you)[!.? ]*"))
                                     // Keep the prompt short on ordinary chats to reduce CPU prefill time on mobile.
                                     val recentMessages = messages.takeLast(if (isSimpleGreeting) 2 else 4)
-                                    val conversationPrompt = recentMessages.joinToString("\n") {
-                                        val limit = if (isSimpleGreeting) 240 else 700
-                                        if (it.user) "User: ${it.body.take(limit)}" else "Assistant: ${it.body.take(limit)}"
-                                    } + "\nAssistant:"
+                                    // llama.cpp applies the model's native chat template; avoid a second assistant marker.
+                                    val conversationPrompt = if (recentMessages.size <= 1) {
+                                        recentMessages.lastOrNull()?.body?.take(if (isSimpleGreeting) 240 else 700).orEmpty()
+                                    } else {
+                                        "Conversation history:\n" + recentMessages.dropLast(1).joinToString("\n") {
+                                            val limit = if (isSimpleGreeting) 240 else 700
+                                            if (it.user) "User: ${it.body.take(limit)}" else "Assistant: ${it.body.take(limit)}"
+                                        } + "\n\nCurrent user message:\n" + recentMessages.last().body.take(if (isSimpleGreeting) 240 else 700)
+                                    }
                                     val rawAugmentedPrompt = if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(3).mapIndexed { index, source -> "[${index+1}] ${source.title.take(120)} — ${source.snippet.take(180)} URL: ${source.url}" }.joinToString("\n")
                                     val augmentedPrompt = if (rawAugmentedPrompt.length > 3200) rawAugmentedPrompt.takeLast(3200) else rawAugmentedPrompt
                                     val responseTokenLimit = when {
