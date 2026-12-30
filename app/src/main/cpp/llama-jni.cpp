@@ -100,3 +100,23 @@ Java_com_akib_localai_LlamaEngine_nativeUnload(JNIEnv *, jobject) {
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
     g_vocab = nullptr;
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_akib_localai_LlamaEngine_nativeCountTokens(JNIEnv *env, jobject, jstring jtext) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_vocab) return -1;
+    const char *raw = env->GetStringUTFChars(jtext, nullptr);
+    if (!raw) return -1;
+    std::string text(raw);
+    env->ReleaseStringUTFChars(jtext, raw);
+    std::vector<llama_token> tokens(text.size() + 16);
+    int32_t count = llama_tokenize(g_vocab, text.c_str(), (int32_t)text.size(), tokens.data(), (int32_t)tokens.size(), false, true);
+    if (count < 0) count = -count;
+    return count;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_akib_localai_LlamaEngine_nativeContextLength(JNIEnv *, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_model ? llama_model_n_ctx_train(g_model) : 0;
+}
