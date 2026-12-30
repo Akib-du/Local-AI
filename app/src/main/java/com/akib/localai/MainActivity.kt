@@ -75,6 +75,7 @@ private fun LocalAIApp() {
     var contextLimit by remember { mutableIntStateOf(prefs.getInt("context", 4096)) }
     var cpuThreads by remember { mutableIntStateOf(prefs.getInt("cpu_threads", minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)))) }
     var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", true)) }
+    var searchEngine by remember { mutableStateOf(prefs.getString("search_engine", "AUTO") ?: "AUTO") }
     var citations by remember { mutableStateOf(prefs.getBoolean("citations", true)) }
     var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", true)) }
     var thinkingEnabled by remember { mutableStateOf(prefs.getBoolean("thinking_enabled", false)) }
@@ -480,7 +481,7 @@ private fun LocalAIApp() {
                                     val needsCurrentInfo = Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather|who is|prime minister|president)\\b").containsMatchIn(userPrompt)
                                     val shouldSearch = searchEnabled && (userPrompt.startsWith("/search ", true) || (autoSearch && needsCurrentInfo))
                                     if (shouldSearch) activityStatus = "Searching the web…"
-                                    val searchAttempt = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) } } else Result.success(emptyList())
+                                    val searchAttempt = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt, searchEngine) } } else Result.success(emptyList())
                                     val sources = searchAttempt.getOrDefault(emptyList())
                                     val searchError = searchAttempt.exceptionOrNull()?.message
                                     if (shouldSearch) {
@@ -628,6 +629,8 @@ private fun LocalAIApp() {
                         setCpuThreads = { value: Int -> cpuThreads = value; prefs.edit().putInt("cpu_threads", value).apply() },
                         search = searchEnabled,
                         setSearch = { value: Boolean -> searchEnabled = value; prefs.edit().putBoolean("search", value).apply() },
+                        searchEngine = searchEngine,
+                        setSearchEngine = { value: String -> searchEngine = value; prefs.edit().putString("search_engine", value).apply() },
                         auto = autoSearch,
                         setAuto = { value: Boolean -> autoSearch = value; prefs.edit().putBoolean("auto_search", value).apply() },
                         citations = citations,
@@ -936,7 +939,7 @@ private fun DownloadsPage(infos: List<WorkInfo>, onCancel: (UUID) -> Unit) {
 }
 
 @Composable
-private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: Float, setFontScale: (Float) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, cpuThreads: Int, setCpuThreads: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
+private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: Float, setFontScale: (Float) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, cpuThreads: Int, setCpuThreads: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, searchEngine: String, setSearchEngine: (String) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
     val appContext = LocalContext.current
     val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val memoryInfo = ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }
@@ -962,6 +965,24 @@ private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: F
         }
         item { Spacer(Modifier.height(16.dp)); SectionTitle("WEB SEARCH") }
         item { SwitchRow("Enable web search", "Use web search in chat when requested", search, setSearch) }
+        item {
+            Text("Search engine", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
+            Text("Choose a provider. Auto tries DuckDuckGo first and Bing if needed.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            Column {
+                Row(Modifier.fillMaxWidth().clickable { setSearchEngine("AUTO") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = searchEngine == "AUTO", onClick = { setSearchEngine("AUTO") })
+                    Column(Modifier.padding(start = 8.dp)) { Text("Automatic (recommended)"); Text("DuckDuckGo → Bing fallback", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) }
+                }
+                Row(Modifier.fillMaxWidth().clickable { setSearchEngine("DUCKDUCKGO") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = searchEngine == "DUCKDUCKGO", onClick = { setSearchEngine("DUCKDUCKGO") })
+                    Text("DuckDuckGo", modifier = Modifier.padding(start = 8.dp))
+                }
+                Row(Modifier.fillMaxWidth().clickable { setSearchEngine("BING") }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = searchEngine == "BING", onClick = { setSearchEngine("BING") })
+                    Text("Bing", modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
         item { SwitchRow("Automatic search", "Search when current information is requested", auto, setAuto) }
         item { SwitchRow("Citations", "Show source references where available", citations, setCitations) }
         item { Spacer(Modifier.height(16.dp)); SectionTitle("APP APPEARANCE") }
