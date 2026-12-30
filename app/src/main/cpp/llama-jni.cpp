@@ -16,6 +16,23 @@ static mtmd_context *g_mtmd = nullptr;
 static const llama_vocab *g_vocab = nullptr;
 static std::mutex g_mutex;
 static std::string g_last_error = "No model load attempt yet.";
+static jstring localai_new_jstring(JNIEnv * env, const std::string & value) {
+    std::vector<jchar> utf16;
+    utf16.reserve(value.size());
+    for (size_t i = 0; i < value.size();) {
+        const uint8_t first = (uint8_t)value[i];
+        uint32_t cp = 0xFFFD;
+        size_t length = 1;
+        if (first < 0x80) cp = first;
+        else if ((first & 0xE0) == 0xC0 && i + 1 < value.size()) { cp = ((first & 0x1F) << 6) | ((uint8_t)value[i + 1] & 0x3F); length = 2; }
+        else if ((first & 0xF0) == 0xE0 && i + 2 < value.size()) { cp = ((first & 0x0F) << 12) | (((uint8_t)value[i + 1] & 0x3F) << 6) | ((uint8_t)value[i + 2] & 0x3F); length = 3; }
+        else if ((first & 0xF8) == 0xF0 && i + 3 < value.size()) { cp = ((first & 0x07) << 18) | (((uint8_t)value[i + 1] & 0x3F) << 12) | (((uint8_t)value[i + 2] & 0x3F) << 6) | ((uint8_t)value[i + 3] & 0x3F); length = 4; }
+        if (cp <= 0xFFFF) utf16.push_back((jchar)cp);
+        else { cp -= 0x10000; utf16.push_back((jchar)(0xD800 + (cp >> 10))); utf16.push_back((jchar)(0xDC00 + (cp & 0x3FF))); }
+        i += length;
+    }
+    return env->NewString(utf16.data(), (jsize)utf16.size());
+}
 static void localai_log_callback(enum ggml_log_level level, const char * text, void *) {
     if (!text) return;
     __android_log_print(level >= GGML_LOG_LEVEL_WARN ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "llama.cpp", "%s", text);
@@ -175,7 +192,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     }
     llama_sampler_free(sampler);
     llama_batch_free(batch);
-    return env->NewStringUTF(output.c_str());
+    return localai_new_jstring(env, output);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -294,5 +311,5 @@ Java_com_akib_localai_LlamaEngine_nativeGenerateWithImage(JNIEnv *env, jobject, 
     }
     llama_batch_free(batch);
     llama_sampler_free(sampler);
-    return env->NewStringUTF(output.c_str());
+    return localai_new_jstring(env, output);
 }
