@@ -211,6 +211,37 @@ private fun LocalAIApp() {
         val files = JSONArray(prefs.getString("documents", "[]"))
         for (i in 0 until files.length()) docs.add(files.optString(i))
     }
+    LaunchedEffect(models.size, selectedModel) {
+        if (!autoRestoreAttempted && selectedModel.isNotBlank() && models.isNotEmpty()) {
+            autoRestoreAttempted = true
+            val savedPath = prefs.getString("active_model_path", "") ?: ""
+            val model = models.firstOrNull { it.path == savedPath } ?: models.firstOrNull { it.name == selectedModel }
+            if (model == null) {
+                selectedModel = ""
+                engineReady = false
+                prefs.edit().remove("active_model").remove("active_model_path").apply()
+                notice = "Saved model file was not found. Import it again."
+            } else {
+                modelLoadInProgress = true
+                notice = "Restoring saved model: " + model.name
+                val restored = withContext(Dispatchers.IO) {
+                    val threads = minOf(3, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
+                    val requested = contextLimit.coerceAtLeast(2048)
+                    val first = runCatching { engine.load(model.path, model.mmprojPath ?: "", requested, 0, threads) }.getOrDefault(false)
+                    if (first || requested <= 2048) first else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
+                }
+                engineReady = restored
+                modelLoadInProgress = false
+                if (restored) {
+                    selectedModel = model.name
+                    prefs.edit().putString("active_model", model.name).putString("active_model_path", model.path).apply()
+                    notice = model.name + " restored and ready."
+                } else {
+                    notice = "Saved model could not be restored: " + engine.lastError().take(180)
+                }
+            }
+        }
+    }
     val mmprojPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (pendingModelPath.isNotBlank()) {
             val modelFile = File(pendingModelPath)
@@ -307,7 +338,7 @@ private fun LocalAIApp() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Column { Text(if (page == Page.Chat) "Local AI" else page.label, fontWeight = FontWeight.SemiBold); Text(if (selectedModel.isBlank()) "No model loaded" else selectedModel, fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) } },
+                    title = { Column { Text(if (page == Page.Chat) "Local AI" else page.label, fontWeight = FontWeight.SemiBold); Text(if (modelLoadInProgress) "Restoring saved model…" else if (selectedModel.isBlank() || !engineReady) "No model loaded" else selectedModel, fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) } },
                     navigationIcon = { IconButton(onClick = { drawer = true }) { Icon(Icons.Outlined.Menu, "Navigation") } },
                     actions = { IconButton(onClick = { page = Page.Models }) { Icon(Icons.Outlined.Memory, "Models") } }
                 )
@@ -325,7 +356,7 @@ private fun LocalAIApp() {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, send = {
-                        if (prompt.isNotBlank() && !isGenerating) {
+                        if (prompt.isNotBlank() && !isGenerating && !modelLoadInProgress) {
                             val userPrompt = prompt.trim()
                             if (currentChatId.isBlank()) {
                                 val baseTitle = userPrompt.take(42).ifBlank { "New chat" }
@@ -391,11 +422,11 @@ private fun LocalAIApp() {
                             }
                             if (ok) {
                                 selectedModel = model.name; engineReady = true
-                                prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
+                                prefs.edit().putString("active_model", selectedModel).putString("active_model_path", model.path).putInt("context", contextLimit).apply()
                                 notice = "${model.name} loaded. Ready for offline chat."
                             } else { engineReady = false; notice = "Model load failed: " + engine.lastError().take(220) }
                         }
-                    }, onRemove = { model -> if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").apply() }; File(model.path).delete(); models.remove(model) })
+                    }, onRemove = { model -> if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").remove("active_model_path").apply() }; File(model.path).delete(); models.remove(model) })
                     Page.Settings -> SettingsPage(
                         dark = dark,
                         setDark = { value: Boolean -> dark = value; prefs.edit().putBoolean("dark", value).apply() },
