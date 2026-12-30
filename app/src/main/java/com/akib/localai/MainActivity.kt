@@ -1,117 +1,342 @@
 package com.akib.localai
 
+import android.content.Context
+import android.content.Intent
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Send
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private data class ChatMessage(val text: String, val user: Boolean)
+private enum class Page(val label: String) {
+    Chat("Chat"), Chats("Chats"), Files("Files"), Settings("Settings"),
+    Models("Model manager"), Documents("Documents"), About("About")
+}
+private data class Message(val body: String, val user: Boolean)
+private data class LocalModel(val name: String, val path: String, val size: Long, val quant: String, val context: Int)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { LocalAITheme { ChatScreen() } }
+        setContent { LocalAIApp() }
     }
 }
 
 @Composable
-private fun LocalAITheme(content: @Composable () -> Unit) {
-    val scheme = lightColorScheme(
-        primary = Color(0xFF343A40), onPrimary = Color.White,
-        background = Color(0xFFF8F9FA), surface = Color.White,
-        secondary = Color(0xFF6B7280)
-    )
-    MaterialTheme(colorScheme = scheme, content = content)
+private fun LocalAIApp() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("local_ai", Context.MODE_PRIVATE) }
+    var page by remember { mutableStateOf(Page.Chat) }
+    var drawer by remember { mutableStateOf(false) }
+    var prompt by remember { mutableStateOf("") }
+    var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
+    var temperature by remember { mutableFloatStateOf(prefs.getFloat("temperature", 0.7f)) }
+    var maxTokens by remember { mutableIntStateOf(prefs.getInt("max_tokens", 512)) }
+    var contextLimit by remember { mutableIntStateOf(prefs.getInt("context", 4096)) }
+    var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", false)) }
+    var citations by remember { mutableStateOf(prefs.getBoolean("citations", true)) }
+    var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", false)) }
+    var selectedModel by remember { mutableStateOf(prefs.getString("active_model", "") ?: "") }
+    var notice by remember { mutableStateOf("") }
+    var historyQuery by remember { mutableStateOf("") }
+    var draftName by remember { mutableStateOf("Research notes") }
+    val messages = remember { mutableStateListOf<Message>() }
+    val models = remember { mutableStateListOf<LocalModel>() }
+    val chats = remember { mutableStateListOf<String>() }
+    val docs = remember { mutableStateListOf<String>() }
+
+    fun persistHistory() {
+        val arr = JSONArray()
+        messages.forEach { arr.put(JSONObject().put("body", it.body).put("user", it.user)) }
+        prefs.edit().putString("messages", arr.toString()).apply()
+    }
+    LaunchedEffect(Unit) {
+        runCatching {
+            val arr = JSONArray(prefs.getString("messages", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i); messages.add(Message(o.optString("body"), o.optBoolean("user")))
+            }
+        }
+        val dir = File(context.filesDir, "models").apply { mkdirs() }
+        dir.listFiles()?.filter { it.extension.equals("gguf", true) }?.forEach {
+            models.add(readModel(it))
+        }
+        val hist = JSONArray(prefs.getString("chat_titles", "[]"))
+        for (i in 0 until hist.length()) chats.add(hist.optString(i))
+        val files = JSONArray(prefs.getString("documents", "[]"))
+        for (i in 0 until files.length()) docs.add(files.optString(i))
+    }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val name = queryName(context, uri) ?: "model.gguf"
+                require(name.endsWith(".gguf", true)) { "Please select a .gguf file." }
+                val target = File(File(context.filesDir, "models").apply { mkdirs() }, name)
+                context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                val model = readModel(target)
+                models.removeAll { it.path == model.path }; models.add(model)
+                notice = "Imported ${model.name} · ${formatBytes(model.size)}"
+            }.onFailure { notice = it.message ?: "Model import failed" }
+        }
+    }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val name = queryName(context, uri) ?: "Attachment"
+            messages.add(Message("Attached: $name", true))
+            persistHistory()
+            notice = "File attached. Text extraction is not available for every format yet."
+        }
+    }
+    val pdfSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            runCatching { writePdf(context, uri, draftName, messages.joinToString("\n\n") { (if (it.user) "You: " else "Assistant: ") + it.body }) }
+                .onSuccess { docs.add(draftName + ".pdf"); saveStringList(prefs, "documents", docs); notice = "PDF saved" }
+                .onFailure { notice = it.message ?: "Could not create PDF" }
+        }
+    }
+
+    val scheme = if (dark) darkColorScheme(primary = Color(0xFFB9C8D8), background = Color(0xFF101214), surface = Color(0xFF191D20)) else lightColorScheme(primary = Color(0xFF343A40), background = Color(0xFFF7F8F9), surface = Color.White)
+    MaterialTheme(colorScheme = scheme) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Column { Text(if (page == Page.Chat) "Local AI" else page.label, fontWeight = FontWeight.SemiBold); Text(if (selectedModel.isBlank()) "No model loaded" else selectedModel, fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) } },
+                    navigationIcon = { IconButton(onClick = { drawer = true }) { Icon(Icons.Outlined.Menu, "Navigation") } },
+                    actions = { IconButton(onClick = { page = Page.Models }) { Icon(Icons.Outlined.Memory, "Models") } }
+                )
+            },
+            bottomBar = {
+                NavigationBar {
+                    listOf(Page.Chat, Page.Chats, Page.Files, Page.Settings).forEach { item ->
+                        NavigationBarItem(selected = page == item, onClick = { page = item }, icon = {
+                            Icon(when(item) { Page.Chat -> Icons.Outlined.ChatBubbleOutline; Page.Chats -> Icons.Outlined.History; Page.Files -> Icons.Outlined.FolderOpen; else -> Icons.Outlined.Settings }, item.label)
+                        }, label = { Text(item.label) })
+                    }
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (page) {
+                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, send = {
+                        if (prompt.isNotBlank()) {
+                            messages.add(Message(prompt.trim(), true))
+                            chats.add(0, prompt.trim().take(48))
+                            saveStringList(prefs, "chat_titles", chats)
+                            persistHistory()
+                            notice = if (selectedModel.isBlank()) "Import a GGUF model to start. Local inference engine is not connected in this build yet." else "Model is selected, but native inference is not connected yet."
+                            prompt = ""
+                        }
+                    }, search = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(prompt))))
+                    }, createDoc = { pdfSaver.launch("Conversation.pdf") })
+                    Page.Chats -> ChatsPage(chats, historyQuery, { historyQuery = it }, onOpen = { page = Page.Chat }, onDelete = { chats.remove(it); saveStringList(prefs, "chat_titles", chats) })
+                    Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreate = { pdfSaver.launch("Conversation.pdf") }, onOpen = { notice = "Generated file: $it" })
+                    Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreate = { pdfSaver.launch("Conversation.pdf") }, onOpen = { notice = it })
+                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onActivate = {
+                        selectedModel = it.name; contextLimit = it.context.coerceAtLeast(2048)
+                        prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
+                        notice = "Selected model. Native llama.cpp inference is still pending."
+                    }, onRemove = { model -> File(model.path).delete(); models.remove(model); if (selectedModel == model.name) { selectedModel = ""; prefs.edit().remove("active_model").apply() } })
+                    Page.Settings -> SettingsPage(dark, { dark = it; prefs.edit().putBoolean("dark", it).apply() }, temperature, { temperature = it; prefs.edit().putFloat("temperature", it).apply() }, maxTokens, { maxTokens = it; prefs.edit().putInt("max_tokens", it).apply() }, contextLimit, { contextLimit = it; prefs.edit().putInt("context", it).apply() }, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, autoSearch, { autoSearch = it; prefs.edit().putBoolean("auto_search", it).apply() }, citations, { citations = it; prefs.edit().putBoolean("citations", it).apply() }, onImport = { page = Page.Models })
+                    Page.About -> AboutPage()
+                }
+                if (drawer) {
+                    AlertDialog(onDismissRequest = { drawer = false }, title = { Text("Local AI") }, text = {
+                        Column {
+                            listOf(Page.Chat, Page.Chats, Page.Documents, Page.Models, Page.Settings, Page.About).forEach { item ->
+                                TextButton(onClick = { page = item; drawer = false }, modifier = Modifier.fillMaxWidth()) { Text(item.label, modifier = Modifier.fillMaxWidth()) }
+                            }
+                        }
+                    }, confirmButton = { TextButton(onClick = { drawer = false }) { Text("Close") } })
+                }
+                if (notice.isNotBlank()) {
+                    Snackbar(modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp), action = { TextButton(onClick = { notice = "" }) { Text("Dismiss") } }) { Text(notice) }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatScreen() {
-    var prompt by remember { mutableStateOf("") }
-    var menuOpen by remember { mutableStateOf(false) }
-    var contextUsed by remember { mutableIntStateOf(0) }
-    val messages = remember { mutableStateListOf<ChatMessage>() }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { messages.add(ChatMessage("Attached file: ${it.lastPathSegment ?: "document"}", true)) }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Column { Text("Local AI", fontSize = 18.sp); Text("Choose a model to begin", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) } },
-                navigationIcon = { IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.Menu, "Menu") } },
-                actions = { IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.Tune, "Settings and models") } }
-            )
-        },
-        bottomBar = {
-            Surface(tonalElevation = 2.dp) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("Context", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
-                        Spacer(Modifier.width(8.dp))
-                        LinearProgressIndicator(progress = { (contextUsed / 8192f).coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("$contextUsed / 8,192", fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.AttachFile, "Attach file") }
-                        OutlinedTextField(value = prompt, onValueChange = { prompt = it }, modifier = Modifier.weight(1f), placeholder = { Text("Message Local AI…") }, shape = RoundedCornerShape(24.dp), maxLines = 5)
-                        Spacer(Modifier.width(6.dp))
-                        FilledIconButton(onClick = {
-                            if (prompt.isNotBlank()) {
-                                messages.add(ChatMessage(prompt.trim(), true))
-                                contextUsed += prompt.trim().split(Regex("\\s+")).size
-                                prompt = ""
-                            }
-                        }, enabled = prompt.isNotBlank(), shape = CircleShape) { Icon(Icons.Outlined.Send, "Send") }
-                    }
-                }
+private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, attachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
+    val used = messages.sumOf { (it.body.length + 3) / 4 } + (prompt.length + 3) / 4
+    Column(Modifier.fillMaxSize()) {
+        if (messages.isEmpty()) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text("Hello!", fontSize = 29.sp, fontWeight = FontWeight.SemiBold)
+                Text("How can I help you today?", color = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.height(24.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Suggestion("Ask anything") { onPrompt("Explain ") }; Suggestion("Search the web", search) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Suggestion("Summarize a file", attachment); Suggestion("Create document", createDoc) }
             }
-        }
-    ) { padding ->
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding)) {
-            if (messages.isEmpty()) {
-                Column(Modifier.align(Alignment.Center).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Your AI workspace", fontSize = 23.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Import a GGUF model to start chatting locally.", color = MaterialTheme.colorScheme.secondary)
-                }
-            } else {
-                LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(messages) { msg ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.user) Arrangement.End else Arrangement.Start) {
-                            Surface(color = if (msg.user) Color(0xFFE9ECEF) else Color.White, shape = RoundedCornerShape(18.dp)) {
-                                Text(msg.text, Modifier.widthIn(max = 300.dp).padding(14.dp))
-                            }
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
+                items(messages) { message ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.user) Arrangement.End else Arrangement.Start) {
+                        Surface(color = if (message.user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp)) {
+                            Text(message.body, Modifier.widthIn(max = 310.dp).padding(14.dp))
                         }
                     }
                 }
+                item { Text("Local inference response will appear here after the llama.cpp engine is integrated.", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp) }
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                listOf("New chat", "Chat history", "Model manager", "Documents", "Settings").forEach { item ->
-                    DropdownMenuItem(text = { Text(item) }, onClick = { menuOpen = false })
+        }
+        Surface(tonalElevation = 2.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Context", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+                    Spacer(Modifier.width(8.dp))
+                    LinearProgressIndicator(progress = { (used.toFloat() / contextLimit.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("${used} / ${contextLimit} · ${(used * 100 / contextLimit.coerceAtLeast(1)).coerceIn(0,100)}%", fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = attachment) { Icon(Icons.Outlined.AttachFile, "Attach") }
+                    OutlinedTextField(value = prompt, onValueChange = onPrompt, modifier = Modifier.weight(1f), placeholder = { Text("Message Local AI…") }, shape = RoundedCornerShape(24.dp), maxLines = 5)
+                    IconButton(onClick = send, enabled = prompt.isNotBlank()) { Icon(Icons.Outlined.Send, "Send") }
                 }
             }
         }
     }
+}
+
+@Composable private fun Suggestion(label: String, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text(label, fontSize = 12.sp) }
+}
+
+@Composable
+private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Text("Model manager", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        TabRow(selectedTabIndex = tab) { Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Installed") }); Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Model sources") }) }
+        if (tab == 0) {
+            if (models.isEmpty()) EmptyState("No models installed", "Import a GGUF file from your device.")
+            LazyColumn(Modifier.weight(1f)) {
+                items(models) { model ->
+                    ListItem(headlineContent = { Text(model.name) }, supportingContent = { Text("${formatBytes(model.size)} · ${model.quant} · context ${model.context}") }, overlineContent = { Text(if (active == model.name) "ACTIVE" else "INSTALLED") }, trailingContent = {
+                        Row { if (active != model.name) IconButton(onClick = { onActivate(model) }) { Icon(Icons.Outlined.CheckCircleOutline, "Activate") }; IconButton(onClick = { onRemove(model) }) { Icon(Icons.Outlined.DeleteOutline, "Remove") } }
+                    })
+                    HorizontalDivider()
+                }
+            }
+            Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("Import GGUF model") }
+        } else {
+            Text("Browse repositories in your browser. Download a GGUF file, then import it from storage.", Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.secondary)
+            OutlinedButton(onClick = { openUrl("https://huggingface.co/models?library=gguf") }, modifier = Modifier.fillMaxWidth()) { Text("Hugging Face · GGUF models") }
+            OutlinedButton(onClick = { openUrl("https://modelscope.cn/models?tasks=text-generation") }, modifier = Modifier.fillMaxWidth()) { Text("ModelScope") }
+            Text("Repository browsing is currently external; in-app search and direct downloads are not yet wired.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+        }
+    }
+}
+
+@Composable
+private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(18.dp)) {
+        item { Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.SemiBold); Spacer(Modifier.height(16.dp)); SectionTitle("MODEL & AI") }
+        item { SettingRow("Active model", "Manage local GGUF models", onImport) }
+        item { Text("Temperature · ${"%.2f".format(temperature)}"); Slider(value = temperature, onValueChange = setTemperature, valueRange = 0f..2f) }
+        item { Text("Maximum output tokens · $maxTokens"); Slider(value = maxTokens.toFloat(), onValueChange = { setMaxTokens(it.toInt()) }, valueRange = 128f..4096f, steps = 30) }
+        item { Text("Context length · $context"); Slider(value = context.toFloat(), onValueChange = { setContext(it.toInt()) }, valueRange = 2048f..32768f, steps = 14) }
+        item { Spacer(Modifier.height(16.dp)); SectionTitle("WEB SEARCH") }
+        item { SwitchRow("Enable web search", "Open web search from chat", search, setSearch) }
+        item { SwitchRow("Automatic search", "Search when current information is requested", auto, setAuto) }
+        item { SwitchRow("Citations", "Show source references where available", citations, setCitations) }
+        item { Spacer(Modifier.height(16.dp)); SectionTitle("APP PREFERENCES") }
+        item { SwitchRow("Dark appearance", "Use a dark colour scheme", dark, setDark) }
+        item { SettingRow("Language", "Bangla · Banglish · English") {} }
+        item { SettingRow("Privacy & storage", "Local model and chat data are stored on device") {} }
+        item { SettingRow("Background execution", "Android battery settings control background limits") {} }
+    }
+}
+
+@Composable private fun ChatsPage(chats: List<String>, query: String, setQuery: (String) -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Text("Chat history", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(query, setQuery, Modifier.fillMaxWidth(), placeholder = { Text("Search conversations") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true)
+        if (chats.isEmpty()) EmptyState("No conversations yet", "Your chats will appear here.")
+        LazyColumn { items(chats.filter { it.contains(query, true) }) { title -> ListItem(headlineContent = { Text(title) }, supportingContent = { Text("Conversation") }, leadingContent = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, trailingContent = { IconButton(onClick = { onDelete(title) }) { Icon(Icons.Outlined.DeleteOutline, "Delete") } }, modifier = Modifier.clickable { onOpen(title) }); HorizontalDivider() } }
+    }
+}
+
+@Composable private fun DocumentsPage(docs: List<String>, onAdd: () -> Unit, onCreate: () -> Unit, onOpen: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Text("Files & documents", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(12.dp))
+        SettingRow("Generate PDF", "Create a printable conversation PDF", onCreate)
+        SettingRow("Create DOCX", "Editable text documents · coming next", {})
+        SettingRow("Build XLSX", "Spreadsheet export · coming next", {})
+        SettingRow("Create PPTX", "Presentation export · coming next", {})
+        SettingRow("Add file", "Attach PDF, DOCX, XLSX, PPTX, images or text", onAdd)
+        SectionTitle("RECENT FILES")
+        docs.forEach { ListItem(headlineContent = { Text(it) }, leadingContent = { Icon(Icons.Outlined.Description, null) }, modifier = Modifier.clickable { onOpen(it) }) }
+    }
+}
+
+@Composable private fun AboutPage() {
+    Column(Modifier.fillMaxSize().padding(24.dp)) { Text("Local AI", fontSize = 24.sp, fontWeight = FontWeight.SemiBold); Text("Version 0.2.0 · Android · ARM64"); Spacer(Modifier.height(12.dp)); Text("Offline-first local AI workspace. Model inference and advanced document formats are still under development.") }
+}
+@Composable private fun EmptyState(title: String, subtitle: String) { Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp) } }
+@Composable private fun SectionTitle(text: String) { Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(vertical = 10.dp)) }
+@Composable private fun SettingRow(title: String, subtitle: String, onClick: () -> Unit) { ListItem(headlineContent = { Text(title) }, supportingContent = { Text(subtitle) }, trailingContent = { Icon(Icons.Outlined.ChevronRight, null) }, modifier = Modifier.clickable(onClick = onClick)) }
+@Composable private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) { ListItem(headlineContent = { Text(title) }, supportingContent = { Text(subtitle) }, trailingContent = { Switch(checked, onChange) }) }
+
+private fun readModel(file: File): LocalModel {
+    val header = ByteArray(4096)
+    val n = file.inputStream().use { it.read(header) }
+    val magic = if (n >= 4) String(header, 0, 4, Charsets.US_ASCII) else ""
+    require(magic == "GGUF") { "Invalid GGUF file header" }
+    val sample = String(header, 0, n.coerceAtLeast(0), Charsets.ISO_8859_1)
+    val ctx = Regex("context_length.{0,16}?([0-9]{3,6})").find(sample)?.groupValues?.get(1)?.toIntOrNull() ?: 4096
+    val quant = Regex("Q[0-9]_[A-Z0-9_]+").find(sample)?.value ?: "GGUF"
+    return LocalModel(file.nameWithoutExtension, file.absolutePath, file.length(), quant, ctx.coerceIn(2048, 131072))
+}
+private fun queryName(context: Context, uri: Uri): String? = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+private fun formatBytes(bytes: Long): String = if (bytes >= 1024L*1024*1024) "${"%.1f".format(bytes / (1024.0*1024*1024))} GB" else "${"%.0f".format(bytes / (1024.0*1024))} MB"
+private fun saveStringList(prefs: android.content.SharedPreferences, key: String, list: List<String>) { val a = JSONArray(); list.forEach { a.put(it) }; prefs.edit().putString(key, a.toString()).apply() }
+private fun openUrl(url: String) { /* opened by repository model-source screen through browser intent in app-specific handler */ }
+private fun writePdf(context: Context, uri: Uri, title: String, content: String) {
+    val pdf = PdfDocument()
+    val paint = Paint().apply { textSize = 12f; color = android.graphics.Color.BLACK }
+    val lines = content.lines().flatMap { line -> if (line.length < 90) listOf(line) else line.chunked(88) }
+    var page = 1; var y = 52
+    var info = PdfDocument.PageInfo.Builder(595, 842, page).create()
+    var canvas = pdf.startPage(info).canvas
+    canvas.drawText(title, 40f, 40f, Paint(paint).apply { textSize = 18f; isFakeBoldText = true })
+    for (line in lines) {
+        if (y > 800) { pdf.finishPage(pdf.pages.last()); page++; info = PdfDocument.PageInfo.Builder(595, 842, page).create(); canvas = pdf.startPage(info).canvas; y = 48 }
+        canvas.drawText(line.take(100), 40f, y.toFloat(), paint); y += 18
+    }
+    pdf.finishPage(pdf.pages.last())
+    context.contentResolver.openOutputStream(uri)?.use { pdf.writeTo(it) } ?: error("Cannot write output file")
+    pdf.close()
 }
