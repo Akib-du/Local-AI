@@ -21,6 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -66,6 +69,10 @@ private fun LocalAIApp() {
     var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", false)) }
     var selectedModel by remember { mutableStateOf(prefs.getString("active_model", "") ?: "") }
     var notice by remember { mutableStateOf("") }
+    var isGenerating by remember { mutableStateOf(false) }
+    var engineReady by remember { mutableStateOf(false) }
+    val engine = remember { LlamaEngine() }
+    val scope = rememberCoroutineScope()
     var historyQuery by remember { mutableStateOf("") }
     var draftName by remember { mutableStateOf("Research notes") }
     val messages = remember { mutableStateListOf<Message>() }
@@ -160,14 +167,25 @@ private fun LocalAIApp() {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, send = {
-                        if (prompt.isNotBlank()) {
-                            messages.add(Message(prompt.trim(), true))
-                            chats.add(0, prompt.trim().take(48))
+                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, isGenerating, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, send = {
+                        if (prompt.isNotBlank() && !isGenerating) {
+                            val userPrompt = prompt.trim()
+                            messages.add(Message(userPrompt, true))
+                            chats.add(0, userPrompt.take(48))
                             saveStringList(prefs, "chat_titles", chats)
                             persistHistory()
-                            notice = if (selectedModel.isBlank()) "Import a GGUF model to start. Local inference engine is not connected in this build yet." else "Model is selected, but native inference is not connected yet."
                             prompt = ""
+                            if (!engineReady) {
+                                notice = if (selectedModel.isBlank()) "Import and activate a GGUF model first." else "Model is not loaded. Activate it in Model manager."
+                            } else {
+                                isGenerating = true
+                                scope.launch {
+                                    val answer = withContext(Dispatchers.IO) { runCatching { engine.generate(userPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
+                                    messages.add(Message(answer, false))
+                                    persistHistory()
+                                    isGenerating = false
+                                }
+                            }
                         }
                     }, search = {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(prompt))))
@@ -175,11 +193,17 @@ private fun LocalAIApp() {
                     Page.Chats -> ChatsPage(chats, historyQuery, { historyQuery = it }, onOpen = { page = Page.Chat }, onDelete = { chats.remove(it); saveStringList(prefs, "chat_titles", chats) })
                     Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
-                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onActivate = {
-                        selectedModel = it.name; contextLimit = it.context.coerceAtLeast(2048)
-                        prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
-                        notice = "Selected model. Native llama.cpp inference is still pending."
-                    }, onRemove = { model -> File(model.path).delete(); models.remove(model); if (selectedModel == model.name) { selectedModel = ""; prefs.edit().remove("active_model").apply() } })
+                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onActivate = { model ->
+                        notice = "Loading ${model.name}…"
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { runCatching { engine.load(model.path, model.context.coerceAtLeast(2048), 0, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)) }.getOrDefault(false) }
+                            if (ok) {
+                                selectedModel = model.name; contextLimit = model.context.coerceAtLeast(2048); engineReady = true
+                                prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
+                                notice = "${model.name} loaded. Ready for offline chat."
+                            } else { engineReady = false; notice = "Could not load this GGUF model. Check memory and model compatibility." }
+                        }
+                    }, onRemove = { model -> if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").apply() }; File(model.path).delete(); models.remove(model) })
                     Page.Settings -> SettingsPage(dark, { dark = it; prefs.edit().putBoolean("dark", it).apply() }, temperature, { temperature = it; prefs.edit().putFloat("temperature", it).apply() }, maxTokens, { maxTokens = it; prefs.edit().putInt("max_tokens", it).apply() }, contextLimit, { contextLimit = it; prefs.edit().putInt("context", it).apply() }, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, autoSearch, { autoSearch = it; prefs.edit().putBoolean("auto_search", it).apply() }, citations, { citations = it; prefs.edit().putBoolean("citations", it).apply() }, onImport = { page = Page.Models })
                     Page.About -> AboutPage()
                 }
@@ -202,7 +226,7 @@ private fun LocalAIApp() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, attachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
+private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, generating: Boolean, attachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
     val used = messages.sumOf { (it.body.length + 3) / 4 } + (prompt.length + 3) / 4
     Column(Modifier.fillMaxSize()) {
         if (messages.isEmpty()) {
@@ -238,7 +262,7 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = attachment) { Icon(Icons.Outlined.AttachFile, "Attach") }
                     OutlinedTextField(value = prompt, onValueChange = onPrompt, modifier = Modifier.weight(1f), placeholder = { Text("Message Local AI…") }, shape = RoundedCornerShape(24.dp), maxLines = 5)
-                    IconButton(onClick = send, enabled = prompt.isNotBlank()) { Icon(Icons.Outlined.Send, "Send") }
+                    IconButton(onClick = send, enabled = prompt.isNotBlank() && !generating) { Icon(Icons.Outlined.Send, "Send") }
                 }
             }
         }
