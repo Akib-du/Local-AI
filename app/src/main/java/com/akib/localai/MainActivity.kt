@@ -379,6 +379,52 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
 }
 
 @Composable
+private fun DownloadsPage(infos: List<WorkInfo>, onCancel: (UUID) -> Unit) {
+    val active = infos.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+    val finished = infos.filter { it.state == WorkInfo.State.SUCCEEDED || it.state == WorkInfo.State.FAILED || it.state == WorkInfo.State.CANCELLED }
+    LazyColumn(Modifier.fillMaxSize().padding(18.dp)) {
+        item {
+            Text("Download manager", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text("Model downloads continue in the background with a persistent Android notification.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            SectionTitle("ACTIVE & QUEUED")
+        }
+        if (active.isEmpty()) item { EmptyState("No active downloads", "Start a model download from Model manager.") }
+        items(active, key = { it.id.toString() }) { info ->
+            val progress = info.progress.getInt("progress", 0)
+            val file = info.inputData.getString(ModelDownloadWorker.KEY_FILE) ?: "Model"
+            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(file, fontWeight = FontWeight.Medium)
+                        Text(if (info.state == WorkInfo.State.ENQUEUED) "Queued" else if (info.state == WorkInfo.State.BLOCKED) "Waiting" else "Downloading · $progress%", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    TextButton(onClick = { onCancel(info.id) }) { Text("Cancel") }
+                }
+                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                val downloaded = info.progress.getLong("downloaded", 0L)
+                val total = info.progress.getLong("total", -1L)
+                Text(if (total > 0) "${formatBytes(downloaded)} / ${formatBytes(total)}" else formatBytes(downloaded), fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+            }
+            HorizontalDivider()
+        }
+        item { SectionTitle("RECENT") }
+        items(finished, key = { "finished-${it.id}" }) { info ->
+            val file = info.inputData.getString(ModelDownloadWorker.KEY_FILE) ?: "Model"
+            ListItem(
+                headlineContent = { Text(file) },
+                supportingContent = { Text(when (info.state) {
+                    WorkInfo.State.SUCCEEDED -> "Completed"
+                    WorkInfo.State.FAILED -> info.outputData.getString("error") ?: "Failed"
+                    else -> "Cancelled"
+                }) },
+                leadingContent = { Icon(if (info.state == WorkInfo.State.SUCCEEDED) Icons.Outlined.CheckCircleOutline else Icons.Outlined.Download, null) }
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
 private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(18.dp)) {
         item { Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.SemiBold); Spacer(Modifier.height(16.dp)); SectionTitle("MODEL & AI") }
