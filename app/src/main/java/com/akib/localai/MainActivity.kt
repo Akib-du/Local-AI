@@ -86,6 +86,7 @@ private fun LocalAIApp() {
     var selectedModel by remember { mutableStateOf(prefs.getString("active_model", "") ?: "") }
     var notice by remember { mutableStateOf("") }
     var isGenerating by remember { mutableStateOf(false) }
+    var activityStatus by remember { mutableStateOf("") }
     var contextUsed by remember { mutableIntStateOf(0) }
     var engineReady by remember { mutableStateOf(false) }
     val engine = remember { LlamaEngine() }
@@ -398,7 +399,7 @@ private fun LocalAIApp() {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, onEdit = { index, body -> if (index in messages.indices && !messages[index].user) { messages[index] = Message(body, false); persistHistory() } }, onRegenerate = { index -> val userIndex = (index - 1 downTo 0).firstOrNull { messages[it].user }; if (userIndex != null) { val retryPrompt = messages[userIndex].body.substringBefore("\n[Image attached:"); while (messages.size > index) messages.removeAt(messages.lastIndex); persistHistory(); retryPrompt } else null }, send = {
+                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, activityStatus, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, onEdit = { index, body -> if (index in messages.indices && !messages[index].user) { messages[index] = Message(body, false); persistHistory() } }, onRegenerate = { index -> val userIndex = (index - 1 downTo 0).firstOrNull { messages[it].user }; if (userIndex != null) { val retryPrompt = messages[userIndex].body.substringBefore("\n[Image attached:"); while (messages.size > index) messages.removeAt(messages.lastIndex); persistHistory(); retryPrompt } else null }, send = {
                         if (modelLoadInProgress) { notice = "Your saved model is still loading. Please try again in a moment." } else if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
                             if (currentChatId.isBlank()) {
@@ -421,16 +422,20 @@ private fun LocalAIApp() {
                                 notice = if (selectedModel.isBlank()) "Import and activate a GGUF model first." else "Model is not loaded. Activate it in Model manager."
                             } else {
                                 isGenerating = true
+                                activityStatus = "Thinking…"
                                 scope.launch {
                                     try {
                                     val needsCurrentInfo = Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather|who is|prime minister|president)\\b").containsMatchIn(userPrompt)
                                     val shouldSearch = searchEnabled && (userPrompt.startsWith("/search ", true) || (autoSearch && needsCurrentInfo))
+                                    if (shouldSearch) activityStatus = "Searching the web…"
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
+                                    if (shouldSearch && sources.isNotEmpty()) activityStatus = "Reviewing search results…"
+                                    activityStatus = "Thinking…"
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.takeLast(12).joinToString("\n") { it.body.take(2500) }).coerceAtLeast(0) }
                                     val conversationPrompt = messages.takeLast(6).joinToString("\n") { if (it.user) "User: ${it.body.take(1200)}" else "Assistant: ${it.body.take(1200)}" } + "\nAssistant:"
-                                    val thinkingInstruction = if (thinkingEnabled) "\n[Before the answer, provide a brief user-facing section titled 'Approach' with 2-4 concise bullets covering the key method, assumptions, or calculation steps at ${thinkingLevel.lowercase()} detail. Then give the answer. Do not reveal hidden chain-of-thought, private deliberation, or token-by-token internal reasoning.]\n" else ""
-                                    val rawAugmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(4).mapIndexed { index, source -> "[${index+1}] ${source.title.take(160)} — ${source.snippet.take(240)} URL: ${source.url}" }.joinToString("\n")
+                                    val rawAugmentedPrompt = if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(4).mapIndexed { index, source -> "[${index+1}] ${source.title.take(160)} — ${source.snippet.take(240)} URL: ${source.url}" }.joinToString("\n")
                                     val augmentedPrompt = if (rawAugmentedPrompt.length > 6000) rawAugmentedPrompt.takeLast(6000) else rawAugmentedPrompt
+                                    activityStatus = "Generating response…"
                                     val generated = withContext(Dispatchers.IO) { runCatching {
                                         if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, maxTokens.coerceAtMost(384), temperature)
                                         else engine.generate(augmentedPrompt, maxTokens.coerceAtMost(384), temperature)
@@ -444,6 +449,7 @@ private fun LocalAIApp() {
                                         messages.add(Message("Inference error: " + (e.message ?: "unknown error"), false))
                                         persistHistory()
                                     } finally {
+                                        activityStatus = ""
                                         isGenerating = false
                                     }
                                 }
@@ -555,7 +561,7 @@ private fun LocalAIApp() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, contextUsed: Int, generating: Boolean, searchEnabled: Boolean, setSearchEnabled: (Boolean) -> Unit, thinkingEnabled: Boolean, setThinkingEnabled: (Boolean) -> Unit, thinkingLevel: String, setThinkingLevel: (String) -> Unit, attachment: () -> Unit, imageAttachment: () -> Unit, onEdit: (Int, String) -> Unit, onRegenerate: (Int) -> String?, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
+private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, contextUsed: Int, generating: Boolean, activityStatus: String, searchEnabled: Boolean, setSearchEnabled: (Boolean) -> Unit, thinkingEnabled: Boolean, setThinkingEnabled: (Boolean) -> Unit, thinkingLevel: String, setThinkingLevel: (String) -> Unit, attachment: () -> Unit, imageAttachment: () -> Unit, onEdit: (Int, String) -> Unit, onRegenerate: (Int) -> String?, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
     var plusMenu by remember { mutableStateOf(false) }
     var thinkingMenu by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableIntStateOf(-1) }
@@ -589,7 +595,12 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                         }
                     }
                 }
-                if (generating) item { Text(if (thinkingEnabled) "Thinking · " + thinkingLevel + "…" else "Generating on this device…", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp) }
+                if (generating) item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                        Text(activityStatus.ifBlank { "Thinking…" }, color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp)
+                    }
+                }
             }
         }
         if (editingIndex >= 0) {
