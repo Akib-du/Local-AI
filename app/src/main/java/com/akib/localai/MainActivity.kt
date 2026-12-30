@@ -249,7 +249,7 @@ private fun LocalAIApp() {
                                 selectedModel = model.name; engineReady = true
                                 prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
                                 notice = "${model.name} loaded. Ready for offline chat."
-                            } else { engineReady = false; notice = "Could not load this GGUF model. Check memory and model compatibility." }
+                            } else { engineReady = false; notice = "Model load failed: " + engine.lastError().take(220) }
                         }
                     }, onRemove = { model -> if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").apply() }; File(model.path).delete(); models.remove(model) })
                     Page.Settings -> SettingsPage(dark, { dark = it; prefs.edit().putBoolean("dark", it).apply() }, temperature, { temperature = it; prefs.edit().putFloat("temperature", it).apply() }, maxTokens, { maxTokens = it; prefs.edit().putInt("max_tokens", it).apply() }, contextLimit, { contextLimit = it; prefs.edit().putInt("context", it).apply() }, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, autoSearch, { autoSearch = it; prefs.edit().putBoolean("auto_search", it).apply() }, citations, { citations = it; prefs.edit().putBoolean("citations", it).apply() }, onImport = { page = Page.Models })
