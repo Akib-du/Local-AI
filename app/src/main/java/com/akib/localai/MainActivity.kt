@@ -123,10 +123,9 @@ private fun LocalAIApp() {
     fun persistHistory() {
         val arr = JSONArray()
         messages.forEach { arr.put(JSONObject().put("body", it.body).put("user", it.user)) }
-        prefs.edit().putString("messages", arr.toString()).apply {
-            if (currentChatId.isNotBlank()) putString("thread_$currentChatId", arr.toString())
-            putString("current_chat_id", currentChatId)
-        }
+        val editor = prefs.edit().putString("messages", arr.toString()).putString("current_chat_id", currentChatId)
+        if (currentChatId.isNotBlank()) editor.putString("thread_$currentChatId", arr.toString())
+        editor.apply()
     }
     fun persistChatIndex() {
         saveStringList(prefs, "chat_titles", chats)
@@ -226,7 +225,7 @@ private fun LocalAIApp() {
                 notice = "Restoring saved model: " + model.name
                 val restored = withContext(Dispatchers.IO) {
                     val threads = minOf(3, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
-                    val requested = contextLimit.coerceAtLeast(2048)
+                    val requested = contextLimit.coerceIn(2048, 4096)
                     val first = runCatching { engine.load(model.path, model.mmprojPath ?: "", requested, 0, threads) }.getOrDefault(false)
                     if (first || requested <= 2048) first else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
                 }
@@ -458,8 +457,8 @@ private fun LocalAIApp() {
                         notice = "Loading ${model.name}…"
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                val threads = minOf(4, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
-                                val requestedContext = contextLimit.coerceAtLeast(2048)
+                                val threads = minOf(3, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
+                                val requestedContext = contextLimit.coerceIn(2048, 4096)
                                 val firstTry = runCatching { engine.load(model.path, model.mmprojPath ?: "", requestedContext, 0, threads) }.getOrDefault(false)
                                 if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
                             }
