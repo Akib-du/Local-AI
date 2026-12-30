@@ -89,6 +89,7 @@ private fun LocalAIApp() {
         val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
             .setInputData(workDataOf(ModelDownloadWorker.KEY_REPO to repo, ModelDownloadWorker.KEY_FILE to file))
             .addTag(ModelDownloadWorker.TAG)
+            .addTag("model-file:$file")
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork("model:$repo/$file", ExistingWorkPolicy.KEEP, request)
         page = Page.Downloads
@@ -391,7 +392,7 @@ private fun DownloadsPage(infos: List<WorkInfo>, onCancel: (UUID) -> Unit) {
         if (active.isEmpty()) item { EmptyState("No active downloads", "Start a model download from Model manager.") }
         items(active, key = { it.id.toString() }) { info ->
             val progress = info.progress.getInt("progress", 0)
-            val file = info.inputData.getString(ModelDownloadWorker.KEY_FILE) ?: "Model"
+            val file = info.progress.getString(ModelDownloadWorker.KEY_FILE) ?: info.tags.firstOrNull { it.startsWith("model-file:") }?.removePrefix("model-file:") ?: "Model"
             Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -409,7 +410,7 @@ private fun DownloadsPage(infos: List<WorkInfo>, onCancel: (UUID) -> Unit) {
         }
         item { SectionTitle("RECENT") }
         items(finished, key = { "finished-${it.id}" }) { info ->
-            val file = info.inputData.getString(ModelDownloadWorker.KEY_FILE) ?: "Model"
+            val file = info.outputData.getString(ModelDownloadWorker.KEY_FILE) ?: info.tags.firstOrNull { it.startsWith("model-file:") }?.removePrefix("model-file:") ?: "Model"
             ListItem(
                 headlineContent = { Text(file) },
                 supportingContent = { Text(when (info.state) {
