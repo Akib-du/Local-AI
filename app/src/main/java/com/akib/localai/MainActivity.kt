@@ -143,6 +143,21 @@ private fun LocalAIApp() {
         val files = JSONArray(prefs.getString("documents", "[]"))
         for (i in 0 until files.length()) docs.add(files.optString(i))
     }
+    val mmprojPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && pendingModelPath.isNotBlank()) {
+            runCatching {
+                val name = queryName(context, uri) ?: "mmproj.gguf"
+                require(name.endsWith(".gguf", true)) { "Please select a GGUF mmproj file." }
+                val modelFile = File(pendingModelPath)
+                val target = File(modelFile.parentFile, modelFile.nameWithoutExtension + ".mmproj.gguf")
+                context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                val model = readModel(modelFile).copy(mmprojPath = target.absolutePath)
+                models.removeAll { it.path == model.path }; models.add(model)
+                notice = "Imported ${model.name} with vision projector."
+            }.onFailure { notice = it.message ?: "mmproj import failed" }
+        }
+        pendingModelPath = ""
+    }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
