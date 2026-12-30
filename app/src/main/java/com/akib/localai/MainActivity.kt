@@ -70,6 +70,7 @@ private fun LocalAIApp() {
     var selectedModel by remember { mutableStateOf(prefs.getString("active_model", "") ?: "") }
     var notice by remember { mutableStateOf("") }
     var isGenerating by remember { mutableStateOf(false) }
+    var contextUsed by remember { mutableIntStateOf(0) }
     var engineReady by remember { mutableStateOf(false) }
     val engine = remember { LlamaEngine() }
     val scope = rememberCoroutineScope()
@@ -167,7 +168,7 @@ private fun LocalAIApp() {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, isGenerating, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, send = {
+                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, send = {
                         if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
                             messages.add(Message(userPrompt, true))
@@ -182,10 +183,12 @@ private fun LocalAIApp() {
                                 scope.launch {
                                     val shouldSearch = searchEnabled && (autoSearch || Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
+                                    contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     val augmentedPrompt = if (sources.isEmpty()) userPrompt else userPrompt + "\\n\\nWeb search results (use these sources; do not invent facts):\\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\\n")
                                     val generated = withContext(Dispatchers.IO) { runCatching { engine.generate(augmentedPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\\n\\nSources:\\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\\n") else ""
                                     messages.add(Message(generated + sourceFooter, false))
+                                    contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     persistHistory()
                                     isGenerating = false
                                 }
@@ -202,7 +205,9 @@ private fun LocalAIApp() {
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { runCatching { engine.load(model.path, model.context.coerceAtLeast(2048), 0, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)) }.getOrDefault(false) }
                             if (ok) {
-                                selectedModel = model.name; contextLimit = model.context.coerceAtLeast(2048); engineReady = true
+                                selectedModel = model.name; engineReady = true
+                                val trainedContext = engine.contextLength()
+                                contextLimit = if (trainedContext > 0) trainedContext.coerceAtMost(131072) else model.context.coerceAtLeast(2048)
                                 prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
                                 notice = "${model.name} loaded. Ready for offline chat."
                             } else { engineReady = false; notice = "Could not load this GGUF model. Check memory and model compatibility." }
@@ -230,8 +235,7 @@ private fun LocalAIApp() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, generating: Boolean, attachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
-    val used = messages.sumOf { (it.body.length + 3) / 4 } + (prompt.length + 3) / 4
+private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, contextUsed: Int, generating: Boolean, attachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         if (messages.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -258,9 +262,9 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Context", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.width(8.dp))
-                    LinearProgressIndicator(progress = { (used.toFloat() / contextLimit.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp))
+                    LinearProgressIndicator(progress = { (contextUsed.toFloat() / contextLimit.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("${used} / ${contextLimit} · ${(used * 100 / contextLimit.coerceAtLeast(1)).coerceIn(0,100)}%", fontSize = 11.sp)
+                    Text("${contextUsed} / ${contextLimit} tokens · ${(contextUsed * 100 / contextLimit.coerceAtLeast(1)).coerceIn(0,100)}%", fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
