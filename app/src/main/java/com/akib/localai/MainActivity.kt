@@ -393,7 +393,7 @@ private fun LocalAIApp() {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
                     Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, send = {
-                        if (prompt.isNotBlank() && !isGenerating && !modelLoadInProgress) {
+                        if (modelLoadInProgress) { notice = "Your saved model is still loading. Please try again in a moment." } else if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
                             if (currentChatId.isBlank()) {
                                 val baseTitle = userPrompt.take(42).ifBlank { "New chat" }
