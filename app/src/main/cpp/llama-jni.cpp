@@ -6,10 +6,13 @@
 #include <algorithm>
 #include <sys/stat.h>
 #include "llama.h"
+#include "mtmd.h"
+#include "mtmd-helper.h"
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "LocalAI", __VA_ARGS__)
 static llama_model *g_model = nullptr;
 static llama_context *g_ctx = nullptr;
+static mtmd_context *g_mtmd = nullptr;
 static const llama_vocab *g_vocab = nullptr;
 static std::mutex g_mutex;
 static std::string g_last_error = "No model load attempt yet.";
@@ -23,7 +26,7 @@ static void localai_log_callback(enum ggml_log_level level, const char * text, v
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath, jint context, jint gpuLayers, jint threads) {
+Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath, jstring jmmproj, jint context, jint gpuLayers, jint threads) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_last_error.clear();
     llama_log_set(localai_log_callback, nullptr);
@@ -41,6 +44,7 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
         return JNI_FALSE;
     }
     __android_log_print(ANDROID_LOG_INFO, "LocalAI", "Loading model path=%s size=%lld context=%d threads=%d", path, (long long)fileInfo.st_size, (int)context, (int)threads);
+    if (g_mtmd) { mtmd_free(g_mtmd); g_mtmd = nullptr; }
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
     llama_backend_init();
@@ -58,6 +62,28 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
     g_ctx = llama_init_from_model(g_model, ctxParams);
     if (!g_ctx) { g_last_error = "Model weights loaded, but llama_context creation failed. Reduce context size or free RAM."; llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
     g_vocab = llama_model_get_vocab(g_model);
+    const char * mmprojPath = jmmproj ? env->GetStringUTFChars(jmmproj, nullptr) : nullptr;
+    if (mmprojPath && mmprojPath[0] != '\0') {
+        struct stat mmInfo {};
+        if (stat(mmprojPath, &mmInfo) != 0 || !S_ISREG(mmInfo.st_mode)) {
+            g_last_error = "The selected mmproj file is missing or unreadable.";
+            env->ReleaseStringUTFChars(jmmproj, mmprojPath);
+            return JNI_FALSE;
+        }
+        auto mmParams = mtmd_context_params_default();
+        mmParams.use_gpu = false;
+        mmParams.n_threads = std::max(1, (int)threads);
+        mmParams.warmup = false;
+        g_mtmd = mtmd_init_from_file(mmprojPath, g_model, mmParams);
+        env->ReleaseStringUTFChars(jmmproj, mmprojPath);
+        if (!g_mtmd || !mtmd_support_vision(g_mtmd)) {
+            g_last_error = "Could not initialize vision projector. The mmproj may not match this GGUF model.";
+            if (g_mtmd) { mtmd_free(g_mtmd); g_mtmd = nullptr; }
+            return JNI_FALSE;
+        }
+    } else if (mmprojPath) {
+        env->ReleaseStringUTFChars(jmmproj, mmprojPath);
+    }
     return JNI_TRUE;
 }
 
