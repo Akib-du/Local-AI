@@ -122,21 +122,26 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     const int availablePrompt = (int)contextSize - maxOutput - 8;
     if (availablePrompt < 32) return env->NewStringUTF("Model context is too small for this response.");
     if (count > availablePrompt) { tokens.erase(tokens.begin(), tokens.begin() + (count - availablePrompt)); count = (int32_t)tokens.size(); }
-    llama_batch batch = llama_batch_init(count, 0, 1);
+    llama_batch batch = llama_batch_init(128, 0, 1);
     if (!batch.token) return env->NewStringUTF("Unable to allocate prompt batch. Reduce context length or free memory.");
-    batch.n_tokens = count;
-    for (int i = 0; i < count; ++i) {
-        batch.token[i] = tokens[(size_t)i];
-        batch.pos[i] = i;
-        batch.n_seq_id[i] = 1;
-        batch.seq_id[i][0] = 0;
-        batch.logits[i] = (i == count - 1);
+    int nPast = 0;
+    while (nPast < count) {
+        batch.n_tokens = 0;
+        const int end = std::min((int)count, nPast + 128);
+        for (int i = nPast; i < end; ++i) {
+            const int j = batch.n_tokens++;
+            batch.token[j] = tokens[(size_t)i];
+            batch.pos[j] = i;
+            batch.n_seq_id[j] = 1;
+            batch.seq_id[j][0] = 0;
+            batch.logits[j] = (i == count - 1);
+        }
+        if (llama_decode(g_ctx, batch) != 0) {
+            llama_batch_free(batch);
+            return env->NewStringUTF("Model could not process this prompt. Try fewer tokens or a smaller context.");
+        }
+        nPast = end;
     }
-    if (llama_decode(g_ctx, batch) != 0) {
-        llama_batch_free(batch);
-        return env->NewStringUTF("Model could not process this prompt.");
-    }
-    int nPast = count;
     llama_sampler *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (!sampler) { llama_batch_free(batch); return env->NewStringUTF("Could not allocate sampler."); }
     if (temperature <= 0.001f) {
