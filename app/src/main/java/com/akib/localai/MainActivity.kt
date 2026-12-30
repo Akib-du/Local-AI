@@ -177,6 +177,16 @@ private fun LocalAIApp() {
             }.onFailure { notice = it.message ?: "Model import failed" }
         }
     }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val name = queryName(context, uri) ?: "image.jpg"
+            val target = File(File(context.filesDir, "images").apply { mkdirs() }, "image_" + System.currentTimeMillis() + "_" + name)
+            context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            selectedImagePath = target.absolutePath
+            selectedImageName = name
+            notice = "Image attached: $name"
+        }.onFailure { notice = it.message ?: "Could not attach image" }
+    }
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching { AttachmentReader.readAndImport(context, uri) }
@@ -236,7 +246,7 @@ private fun LocalAIApp() {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { attachmentPicker.launch(arrayOf("image/*")) }, send = {
+                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, send = {
                         if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
                             messages.add(Message(userPrompt, true))
