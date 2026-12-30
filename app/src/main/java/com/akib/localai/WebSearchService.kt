@@ -8,7 +8,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.util.UUID
 
 data class WebSource(val title: String, val url: String, val snippet: String, val provider: String = "DuckDuckGo")
 
@@ -66,7 +65,6 @@ object WebSearchService {
     }
 
     private fun searchYouMcp(query: String): List<WebSource> {
-        val session = UUID.randomUUID().toString()
         val initialize = JSONObject()
             .put("jsonrpc", "2.0").put("id", 1).put("method", "initialize")
             .put("params", JSONObject()
@@ -74,7 +72,7 @@ object WebSearchService {
                 .put("capabilities", JSONObject())
                 .put("clientInfo", JSONObject().put("name", "LocalAI Android").put("version", "0.2.0")))
         val initResponse = mcpPost(initialize, null)
-        val sessionId = initResponse.second.ifBlank { session }
+        val sessionId = initResponse.second
         mcpPost(JSONObject().put("jsonrpc", "2.0").put("method", "notifications/initialized"), sessionId)
         val call = JSONObject()
             .put("jsonrpc", "2.0").put("id", 2).put("method", "tools/call")
@@ -141,6 +139,7 @@ object WebSearchService {
             if (code !in 200..299) throw IOException("You.com MCP HTTP $code")
             val newSession = connection.getHeaderField("Mcp-Session-Id").orEmpty()
             val raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(MAX_BODY) }
+            if (raw.isBlank() && !payload.has("id")) return JSONObject() to newSession
             val json = if (raw.trimStart().startsWith("{")) JSONObject(raw) else {
                 val data = raw.lineSequence().filter { it.startsWith("data:") }
                     .map { it.removePrefix("data:").trim() }.lastOrNull { it.isNotBlank() }
