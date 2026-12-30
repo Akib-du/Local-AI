@@ -11,12 +11,21 @@ object WebSearchService {
     fun search(query: String): List<WebSource> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val connection = URL("https://html.duckduckgo.com/html/?q=$encoded").openConnection() as HttpURLConnection
-        connection.connectTimeout = 12000
-        connection.readTimeout = 20000
+        connection.connectTimeout = 8000
+        connection.readTimeout = 12000
         connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) LocalAI/1.0")
         try {
             if (connection.responseCode !in 200..299) return emptyList()
-            val html = connection.inputStream.bufferedReader().use { it.readText() }
+            val html = connection.inputStream.bufferedReader().use { reader ->
+                val buffer = CharArray(8192)
+                val output = StringBuilder()
+                while (output.length < 512_000) {
+                    val count = reader.read(buffer, 0, minOf(buffer.size, 512_000 - output.length))
+                    if (count < 0) break
+                    output.append(buffer, 0, count)
+                }
+                output.toString()
+            }
             val blocks = Regex("(?is)<div[^>]+class=\"result[^\"]*\"[^>]*>(.*?)</div>\\s*</div>").findAll(html)
             val results = mutableListOf<WebSource>()
             for (block in blocks) {
