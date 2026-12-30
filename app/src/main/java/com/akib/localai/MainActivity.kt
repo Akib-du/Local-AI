@@ -122,6 +122,21 @@ private fun LocalAIApp() {
                 .onFailure { notice = it.message ?: "Could not create PDF" }
         }
     }
+    val docxSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) { uri ->
+        if (uri != null) runCatching { DocumentExporter.write(context, uri, "docx", draftName, messages.joinToString("\\n") { it.body }) }
+            .onSuccess { docs.add(draftName + ".docx"); saveStringList(prefs, "documents", docs); notice = "DOCX saved" }
+            .onFailure { notice = it.message ?: "DOCX export failed" }
+    }
+    val xlsxSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
+        if (uri != null) runCatching { DocumentExporter.write(context, uri, "xlsx", draftName, messages.joinToString("\\n") { it.body }) }
+            .onSuccess { docs.add(draftName + ".xlsx"); saveStringList(prefs, "documents", docs); notice = "XLSX saved" }
+            .onFailure { notice = it.message ?: "XLSX export failed" }
+    }
+    val pptxSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.presentationml.presentation")) { uri ->
+        if (uri != null) runCatching { DocumentExporter.write(context, uri, "pptx", draftName, messages.joinToString("\\n") { it.body }) }
+            .onSuccess { docs.add(draftName + ".pptx"); saveStringList(prefs, "documents", docs); notice = "PPTX saved" }
+            .onFailure { notice = it.message ?: "PPTX export failed" }
+    }
 
     val scheme = if (dark) darkColorScheme(primary = Color(0xFFB9C8D8), background = Color(0xFF101214), surface = Color(0xFF191D20)) else lightColorScheme(primary = Color(0xFF343A40), background = Color(0xFFF7F8F9), surface = Color.White)
     MaterialTheme(colorScheme = scheme) {
@@ -158,8 +173,8 @@ private fun LocalAIApp() {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(prompt))))
                     }, createDoc = { pdfSaver.launch("Conversation.pdf") })
                     Page.Chats -> ChatsPage(chats, historyQuery, { historyQuery = it }, onOpen = { page = Page.Chat }, onDelete = { chats.remove(it); saveStringList(prefs, "chat_titles", chats) })
-                    Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreate = { pdfSaver.launch("Conversation.pdf") }, onOpen = { notice = "Generated file: $it" })
-                    Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreate = { pdfSaver.launch("Conversation.pdf") }, onOpen = { notice = it })
+                    Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
+                    Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
                     Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onActivate = {
                         selectedModel = it.name; contextLimit = it.context.coerceAtLeast(2048)
                         prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
@@ -289,14 +304,14 @@ private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, temperature:
     }
 }
 
-@Composable private fun DocumentsPage(docs: List<String>, onAdd: () -> Unit, onCreate: () -> Unit, onOpen: (String) -> Unit) {
+@Composable private fun DocumentsPage(docs: List<String>, onAdd: () -> Unit, onCreatePdf: () -> Unit, onCreateDocx: () -> Unit, onCreateXlsx: () -> Unit, onCreatePptx: () -> Unit, onOpen: (String) -> Unit) {
     Column(Modifier.fillMaxSize().padding(18.dp)) {
         Text("Files & documents", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp))
-        SettingRow("Generate PDF", "Create a printable conversation PDF", onCreate)
-        SettingRow("Create DOCX", "Editable text documents · coming next", {})
-        SettingRow("Build XLSX", "Spreadsheet export · coming next", {})
-        SettingRow("Create PPTX", "Presentation export · coming next", {})
+        SettingRow("Generate PDF", "Create a printable conversation PDF", onCreatePdf)
+        SettingRow("Create DOCX", "Editable Word document", onCreateDocx)
+        SettingRow("Build XLSX", "Spreadsheet export", onCreateXlsx)
+        SettingRow("Create PPTX", "PowerPoint presentation draft", onCreatePptx)
         SettingRow("Add file", "Attach PDF, DOCX, XLSX, PPTX, images or text", onAdd)
         SectionTitle("RECENT FILES")
         docs.forEach { ListItem(headlineContent = { Text(it) }, leadingContent = { Icon(Icons.Outlined.Description, null) }, modifier = Modifier.clickable { onOpen(it) }) }
