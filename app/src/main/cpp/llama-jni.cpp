@@ -117,7 +117,13 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     }
     if (count <= 0) return env->NewStringUTF("Prompt tokenization failed.");
     tokens.resize((size_t)count);
-    llama_batch batch = llama_batch_init(count, 0, 1);
+    const int maxOutput = std::max(1, std::min((int)maxTokens, 2048));
+    const uint32_t contextSize = llama_n_ctx(g_ctx);
+    const int availablePrompt = (int)contextSize - maxOutput - 8;
+    if (availablePrompt < 32) return env->NewStringUTF("Model context is too small for this response.");
+    if (count > availablePrompt) { tokens.erase(tokens.begin(), tokens.begin() + (count - availablePrompt)); count = (int32_t)tokens.size(); }
+    llama_batch batch = llama_batch_init(std::min(count, 256), 0, 1);
+    if (!batch.token) return env->NewStringUTF("Unable to allocate prompt batch. Reduce context length or free memory.");
     batch.n_tokens = count;
     for (int i = 0; i < count; ++i) {
         batch.token[i] = tokens[(size_t)i];
@@ -140,7 +146,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(1234));
     }
     std::string output;
-    const int limit = std::max(1, std::min((int)maxTokens, 4096));
+    const int limit = maxOutput;
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         llama_sampler_accept(sampler, token);
@@ -165,6 +171,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
 extern "C" JNIEXPORT void JNICALL
 Java_com_akib_localai_LlamaEngine_nativeUnload(JNIEnv *, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_mtmd) { mtmd_free(g_mtmd); g_mtmd = nullptr; }
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
     g_vocab = nullptr;
