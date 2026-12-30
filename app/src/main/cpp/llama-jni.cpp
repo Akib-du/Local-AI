@@ -196,3 +196,86 @@ Java_com_akib_localai_LlamaEngine_nativeLastError(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     return env->NewStringUTF(g_last_error.c_str());
 }
+
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_akib_localai_LlamaEngine_nativeGenerateWithImage(JNIEnv *env, jobject, jstring jprompt, jstring jimage, jint maxTokens, jfloat temperature) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_model || !g_ctx || !g_vocab) return env->NewStringUTF("No model is loaded.");
+    if (!g_mtmd || !mtmd_support_vision(g_mtmd)) return env->NewStringUTF("This model has no active vision projector. Import a matching mmproj file.");
+    const char * rp = env->GetStringUTFChars(jprompt, nullptr);
+    const char * ri = env->GetStringUTFChars(jimage, nullptr);
+    if (!rp || !ri) {
+        if (rp) env->ReleaseStringUTFChars(jprompt, rp);
+        if (ri) env->ReleaseStringUTFChars(jimage, ri);
+        return env->NewStringUTF("Could not read image prompt or path.");
+    }
+    std::string prompt(rp), imagePath(ri);
+    env->ReleaseStringUTFChars(jprompt, rp);
+    env->ReleaseStringUTFChars(jimage, ri);
+    prompt += "\n";
+    prompt += mtmd_default_marker();
+    const char * tmpl = llama_model_chat_template(g_model, nullptr);
+    if (tmpl) {
+        llama_chat_message msg = {"user", prompt.c_str()};
+        std::vector<char> formatted(prompt.size() * 4 + 2048);
+        int n = llama_chat_apply_template(tmpl, &msg, 1, true, formatted.data(), (int)formatted.size());
+        if (n > 0) {
+            if ((size_t)n >= formatted.size()) {
+                formatted.resize((size_t)n + 1);
+                n = llama_chat_apply_template(tmpl, &msg, 1, true, formatted.data(), (int)formatted.size());
+            }
+            if (n > 0) prompt.assign(formatted.data(), (size_t)n);
+        }
+    }
+    mtmd_bitmap * bitmap = mtmd_helper_bitmap_init_from_file(g_mtmd, imagePath.c_str());
+    if (!bitmap) return env->NewStringUTF("Could not decode image. Try JPEG or PNG.");
+    mtmd_input_text input = {prompt.c_str(), prompt.size(), true, true};
+    mtmd_input_chunks * chunks = mtmd_input_chunks_init();
+    const mtmd_bitmap * bitmaps[] = {bitmap};
+    int rc = mtmd_tokenize(g_mtmd, chunks, &input, bitmaps, 1);
+    mtmd_bitmap_free(bitmap);
+    if (rc != 0) {
+        mtmd_input_chunks_free(chunks);
+        return env->NewStringUTF("Vision preprocessing failed. Check that the mmproj matches this model.");
+    }
+    llama_memory_clear(llama_get_memory(g_ctx), true);
+    llama_pos past = 0;
+    rc = mtmd_helper_eval_chunks(g_mtmd, g_ctx, chunks, 0, 0, 128, true, &past);
+    mtmd_input_chunks_free(chunks);
+    if (rc != 0) return env->NewStringUTF("The model could not process this image. Try a smaller image.");
+    int limit = std::max(1, std::min((int)maxTokens, 1024));
+    if ((uint64_t)past + (uint64_t)limit >= llama_n_ctx(g_ctx)) return env->NewStringUTF("Image and prompt exceed model context. Reduce output tokens or image size.");
+    llama_sampler * sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (!sampler) return env->NewStringUTF("Could not initialize sampler.");
+    if (temperature <= 0.001f) llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
+    else {
+        llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
+        llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
+        llama_sampler_chain_add(sampler, llama_sampler_init_dist(1234));
+    }
+    llama_batch batch = llama_batch_init(1, 0, 1);
+    if (!batch.token) {
+        llama_sampler_free(sampler);
+        return env->NewStringUTF("Could not allocate inference batch.");
+    }
+    std::string output;
+    for (int i = 0; i < limit; ++i) {
+        llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
+        llama_sampler_accept(sampler, token);
+        if (llama_vocab_is_eog(g_vocab, token)) break;
+        char piece[512];
+        int n = llama_token_to_piece(g_vocab, token, piece, sizeof(piece), 0, true);
+        if (n > 0) output.append(piece, (size_t)n);
+        batch.n_tokens = 1;
+        batch.token[0] = token;
+        batch.pos[0] = past++;
+        batch.n_seq_id[0] = 1;
+        batch.seq_id[0][0] = 0;
+        batch.logits[0] = true;
+        if (llama_decode(g_ctx, batch) != 0) break;
+    }
+    llama_batch_free(batch);
+    llama_sampler_free(sampler);
+    return env->NewStringUTF(output.c_str());
+}
