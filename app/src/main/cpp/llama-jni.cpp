@@ -43,6 +43,19 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     if (!raw) return env->NewStringUTF("Unable to read prompt.");
     std::string prompt(raw);
     env->ReleaseStringUTFChars(jprompt, raw);
+    const char *chatTemplate = llama_model_chat_template(g_model);
+    if (chatTemplate) {
+        llama_chat_message message = {"user", prompt.c_str()};
+        std::vector<char> formatted(prompt.size() * 2 + 1024);
+        int32_t formattedSize = llama_chat_apply_template(chatTemplate, &message, 1, true, formatted.data(), (int32_t)formatted.size());
+        if (formattedSize > 0) {
+            if ((size_t)formattedSize >= formatted.size()) {
+                formatted.resize((size_t)formattedSize + 1);
+                formattedSize = llama_chat_apply_template(chatTemplate, &message, 1, true, formatted.data(), (int32_t)formatted.size());
+            }
+            if (formattedSize > 0) prompt.assign(formatted.data(), (size_t)formattedSize);
+        }
+    }
     llama_kv_cache_clear(g_ctx);
     std::vector<llama_token> tokens(prompt.size() + 16);
     int32_t count = llama_tokenize(g_vocab, prompt.c_str(), (int32_t)prompt.size(), tokens.data(), (int32_t)tokens.size(), true, true);
