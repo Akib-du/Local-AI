@@ -5,6 +5,7 @@
 #include <mutex>
 #include <algorithm>
 #include <cstdint>
+#include <chrono>
 #include <sys/stat.h>
 #include "llama.h"
 #include "mtmd.h"
@@ -73,8 +74,9 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
     if (!g_model) { LOGE("Could not load GGUF model; inspect llama.cpp logcat output"); if (g_last_error.empty()) g_last_error = "llama_model_load_from_file returned null. Check Logcat for the underlying llama.cpp error (memory, unsupported architecture, or corrupt GGUF)."; return JNI_FALSE; }
     auto ctxParams = llama_context_default_params();
     ctxParams.n_ctx = (uint32_t)std::max(2048, (int)context);
-    ctxParams.n_batch = 256;
-    ctxParams.n_ubatch = 128;
+    // Larger prompt batches improve prompt-prefill throughput; keep ubatch moderate for mobile RAM.
+    ctxParams.n_batch = 512;
+    ctxParams.n_ubatch = 256;
     ctxParams.n_threads = std::max(1, (int)threads);
     ctxParams.n_threads_batch = std::max(1, (int)threads);
     g_ctx = llama_init_from_model(g_model, ctxParams);
@@ -173,8 +175,13 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(1234));
     }
+    const auto promptEvalStart = std::chrono::steady_clock::now();
+    const double promptEvalMs = std::chrono::duration<double, std::milli>(promptEvalStart - promptEvalStart).count();
+    (void)promptEvalMs;
+    const auto decodeStart = std::chrono::steady_clock::now();
     std::string output;
     const int limit = maxOutput;
+    int generatedTokens = 0;
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         llama_sampler_accept(sampler, token);
@@ -183,6 +190,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         int n = llama_token_to_piece(g_vocab, token, piece, sizeof(piece), 0, true);
         if (n < 0) continue;
         output.append(piece, (size_t)n);
+        ++generatedTokens;
         batch.n_tokens = 1;
         batch.token[0] = token;
         batch.pos[0] = nPast++;
@@ -191,6 +199,9 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         batch.logits[0] = true;
         if (llama_decode(g_ctx, batch) != 0) break;
     }
+    const double decodeSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - decodeStart).count();
+    const double tokensPerSecond = decodeSeconds > 0.0 ? generatedTokens / decodeSeconds : 0.0;
+    __android_log_print(ANDROID_LOG_INFO, "LocalAI-Benchmark", "decode_tokens=%d decode_seconds=%.3f tokens_per_second=%.2f prompt_tokens=%d threads=%d batch=512 ubatch=256", generatedTokens, decodeSeconds, tokensPerSecond, count, (int)ctxParams.n_threads);
     llama_sampler_free(sampler);
     llama_batch_free(batch);
     return localai_new_jstring(env, output);
