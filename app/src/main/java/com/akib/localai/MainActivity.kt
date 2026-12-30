@@ -715,21 +715,21 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                 items(messages.size) { index ->
                     val message = messages[index]
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.user) Alignment.End else Alignment.Start) {
-                        val sourceMarker = message.body.lastIndexOf("\\n\\nSources:\\n")
-                        val failureMarker = message.body.lastIndexOf("\\n\\nWeb search status:")
+                        val sourceMarker = message.body.lastIndexOf("\n\nSources:\n")
+                        val failureMarker = message.body.lastIndexOf("\n\nWeb search status:")
                         val marker = maxOf(sourceMarker, failureMarker)
                         val visibleBody = if (marker >= 0) message.body.substring(0, marker) else message.body
                         Surface(color = if (message.user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp)) {
                             Text(visibleBody, Modifier.widthIn(max = 310.dp).padding(14.dp))
                         }
                         if (!message.user && sourceMarker >= 0) {
-                            val sourceBlock = message.body.substring(sourceMarker + "\\n\\nSources:\\n".length)
+                            val sourceBlock = message.body.substring(sourceMarker + "\n\nSources:\n".length)
                             val sourceLines = sourceBlock.lines().filter { it.startsWith("[") && it.contains(" — https://") || it.startsWith("[") && it.contains(" — http://") }
                             if (sourceLines.isNotEmpty()) {
                                 Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("WEB SOURCES · ${sourceLines.size}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
                                     sourceLines.forEach { line ->
-                                        val url = Regex("https?://\\\\S+").find(line)?.value?.trimEnd('.', ',', ')', ']') ?: ""
+                                        val url = Regex("https?://\\S+").find(line)?.value?.trimEnd('.', ',', ')', ']') ?: ""
                                         val title = line.substringAfter("] ").substringBefore(" — ")
                                         if (url.isNotBlank()) Surface(
                                             color = MaterialTheme.colorScheme.surface,
