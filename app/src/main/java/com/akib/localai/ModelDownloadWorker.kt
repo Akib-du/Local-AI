@@ -57,34 +57,17 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
                 if (!append && partial.exists()) partial.delete()
                 var downloaded = if (append) existing else 0L
                 connection.inputStream.use { input ->
-                    partial.outputStream().buffered().use { raw ->
-                        val output = if (append) java.io.FileOutputStream(partial, true).buffered() else raw
-                        if (append) {
-                            output.use { out ->
-                                val buffer = ByteArray(256 * 1024)
-                                while (true) {
-                                    if (isStopped) throw InterruptedException("Download cancelled")
-                                    val n = input.read(buffer)
-                                    if (n < 0) break
-                                    out.write(buffer, 0, n)
-                                    downloaded += n
-                                    val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 99) else 0
-                                    setProgress(Data.Builder().putInt("progress", percent).putLong("downloaded", downloaded).putLong("total", total).build())
-                                    setForeground(foregroundInfo("Downloading $fileName · $percent%", percent, total > 0))
-                                }
-                            }
-                        } else {
-                            val buffer = ByteArray(256 * 1024)
-                            while (true) {
-                                if (isStopped) throw InterruptedException("Download cancelled")
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                raw.write(buffer, 0, n)
-                                downloaded += n
-                                val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 99) else 0
-                                setProgress(Data.Builder().putInt("progress", percent).putLong("downloaded", downloaded).putLong("total", total).build())
-                                setForeground(foregroundInfo("Downloading $fileName · $percent%", percent, total > 0))
-                            }
+                    java.io.FileOutputStream(partial, append).buffered().use { output ->
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            if (isStopped) throw InterruptedException("Download cancelled")
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            downloaded += n
+                            val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 99) else 0
+                            setProgress(Data.Builder().putInt("progress", percent).putLong("downloaded", downloaded).putLong("total", total).build())
+                            setForeground(foregroundInfo("Downloading $fileName · $percent%", percent, total > 0))
                         }
                     }
                 }
