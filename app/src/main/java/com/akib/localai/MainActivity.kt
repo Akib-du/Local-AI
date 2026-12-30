@@ -166,8 +166,14 @@ private fun LocalAIApp() {
                 val target = File(File(context.filesDir, "models").apply { mkdirs() }, name)
                 context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
                 val model = readModel(target)
-                models.removeAll { it.path == model.path }; models.add(model)
-                notice = "Imported ${model.name} · ${formatBytes(model.size)}"
+                if (importMultimodal) {
+                    pendingModelPath = target.absolutePath
+                    mmprojPicker.launch(arrayOf("*/*"))
+                    notice = "Select the matching mmproj GGUF file."
+                } else {
+                    models.removeAll { it.path == model.path }; models.add(model)
+                    notice = "Imported ${model.name} · ${formatBytes(model.size)}"
+                }
             }.onFailure { notice = it.message ?: "Model import failed" }
         }
     }
