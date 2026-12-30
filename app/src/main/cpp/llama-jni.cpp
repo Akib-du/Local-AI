@@ -149,6 +149,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     llama_batch batch = llama_batch_init(128, 0, 1);
     if (!batch.token) return env->NewStringUTF("Unable to allocate prompt batch. Reduce context length or free memory.");
     int nPast = 0;
+    const auto prefillStart = std::chrono::steady_clock::now();
     while (nPast < count) {
         batch.n_tokens = 0;
         const int end = std::min((int)count, nPast + 128);
@@ -166,6 +167,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         }
         nPast = end;
     }
+    const double prefillMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prefillStart).count();
     llama_sampler *sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (!sampler) { llama_batch_free(batch); return env->NewStringUTF("Could not allocate sampler."); }
     if (temperature <= 0.001f) {
@@ -175,9 +177,6 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(1234));
     }
-    const auto promptEvalStart = std::chrono::steady_clock::now();
-    const double promptEvalMs = std::chrono::duration<double, std::milli>(promptEvalStart - promptEvalStart).count();
-    (void)promptEvalMs;
     const auto decodeStart = std::chrono::steady_clock::now();
     std::string output;
     const int limit = maxOutput;
@@ -201,7 +200,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     }
     const double decodeSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - decodeStart).count();
     const double tokensPerSecond = decodeSeconds > 0.0 ? generatedTokens / decodeSeconds : 0.0;
-    __android_log_print(ANDROID_LOG_INFO, "LocalAI-Benchmark", "decode_tokens=%d decode_seconds=%.3f tokens_per_second=%.2f prompt_tokens=%d threads=%d batch=512 ubatch=256", generatedTokens, decodeSeconds, tokensPerSecond, count, (int)ctxParams.n_threads);
+    __android_log_print(ANDROID_LOG_INFO, "LocalAI-Benchmark", "prompt_tokens=%d prefill_ms=%.1f decode_tokens=%d decode_seconds=%.3f tokens_per_second=%.2f threads=%d batch=512 ubatch=256", count, prefillMs, generatedTokens, decodeSeconds, tokensPerSecond, (int)ctxParams.n_threads);
     llama_sampler_free(sampler);
     llama_batch_free(batch);
     return localai_new_jstring(env, output);
