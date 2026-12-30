@@ -13,23 +13,24 @@ object WebSearchService {
     private const val MAX_RESULTS = 6
     private const val MAX_BODY = 768_000
 
-    fun search(query: String): List<WebSource> {
+    fun search(query: String, engine: String = "AUTO"): List<WebSource> {
         require(query.isNotBlank()) { "Enter a search query." }
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val failures = mutableListOf<String>()
-        try {
-            val results = searchDuckDuckGo(encoded)
-            if (results.isNotEmpty()) return results
-            failures += "DuckDuckGo returned no parseable results"
-        } catch (e: Exception) {
-            failures += "DuckDuckGo: ${e.message ?: e.javaClass.simpleName}"
+        val selected = engine.uppercase()
+        val providers = when (selected) {
+            "DUCKDUCKGO" -> listOf("DUCKDUCKGO")
+            "BING" -> listOf("BING")
+            else -> listOf("DUCKDUCKGO", "BING")
         }
-        try {
-            val results = searchBingRss(encoded)
-            if (results.isNotEmpty()) return results
-            failures += "Bing returned no results"
-        } catch (e: Exception) {
-            failures += "Bing: ${e.message ?: e.javaClass.simpleName}"
+        for (provider in providers) {
+            try {
+                val results = if (provider == "DUCKDUCKGO") searchDuckDuckGo(encoded) else searchBingRss(encoded)
+                if (results.isNotEmpty()) return results
+                failures += "${if (provider == "DUCKDUCKGO") "DuckDuckGo" else "Bing"} returned no parseable results"
+            } catch (e: Exception) {
+                failures += "${if (provider == "DUCKDUCKGO") "DuckDuckGo" else "Bing"}: ${e.message ?: e.javaClass.simpleName}"
+            }
         }
         throw IOException("Web search failed. " + failures.joinToString(" · ").take(260))
     }
