@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LocalAIApp() {
     val context = LocalContext.current
@@ -252,8 +253,8 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
             Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("Import GGUF model") }
         } else {
             Text("Browse repositories in your browser. Download a GGUF file, then import it from storage.", Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.secondary)
-            OutlinedButton(onClick = { openUrl("https://huggingface.co/models?library=gguf") }, modifier = Modifier.fillMaxWidth()) { Text("Hugging Face · GGUF models") }
-            OutlinedButton(onClick = { openUrl("https://modelscope.cn/models?tasks=text-generation") }, modifier = Modifier.fillMaxWidth()) { Text("ModelScope") }
+            OutlinedButton(onClick = { openUrl(LocalContext.current, "https://huggingface.co/models?library=gguf") }, modifier = Modifier.fillMaxWidth()) { Text("Hugging Face · GGUF models") }
+            OutlinedButton(onClick = { openUrl(LocalContext.current, "https://modelscope.cn/models?tasks=text-generation") }, modifier = Modifier.fillMaxWidth()) { Text("ModelScope") }
             Text("Repository browsing is currently external; in-app search and direct downloads are not yet wired.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
         }
     }
@@ -323,7 +324,7 @@ private fun readModel(file: File): LocalModel {
 private fun queryName(context: Context, uri: Uri): String? = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
 private fun formatBytes(bytes: Long): String = if (bytes >= 1024L*1024*1024) "${"%.1f".format(bytes / (1024.0*1024*1024))} GB" else "${"%.0f".format(bytes / (1024.0*1024))} MB"
 private fun saveStringList(prefs: android.content.SharedPreferences, key: String, list: List<String>) { val a = JSONArray(); list.forEach { a.put(it) }; prefs.edit().putString(key, a.toString()).apply() }
-private fun openUrl(url: String) { /* opened by repository model-source screen through browser intent in app-specific handler */ }
+private fun openUrl(context: Context, url: String) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
 private fun writePdf(context: Context, uri: Uri, title: String, content: String) {
     val pdf = PdfDocument()
     val paint = Paint().apply { textSize = 12f; color = android.graphics.Color.BLACK }
