@@ -96,7 +96,7 @@ private fun LocalAIApp() {
     val chatIds = remember { mutableStateListOf<String>() }
     val chatTitleToId = remember { mutableStateMapOf<String, String>() }
     var currentChatId by remember { mutableStateOf(prefs.getString("current_chat_id", "") ?: "") }
-    var modelLoadInProgress by remember { mutableStateOf(false) }
+    var modelLoadInProgress by remember { mutableStateOf((prefs.getString("active_model", "") ?: "").isNotBlank()) }
     var autoRestoreAttempted by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val downloadInfos by remember { WorkManager.getInstance(context).getWorkInfosByTagFlow(ModelDownloadWorker.TAG) }.collectAsState(initial = emptyList())
@@ -440,7 +440,17 @@ private fun LocalAIApp() {
                     }, search = {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(prompt))))
                     }, createDoc = { pdfSaver.launch("Conversation.pdf") })
-                    Page.Chats -> ChatsPage(chats, historyQuery, { historyQuery = it }, onOpen = { page = Page.Chat }, onDelete = { chats.remove(it); saveStringList(prefs, "chat_titles", chats) })
+                    Page.Chats -> ChatsPage(chats, historyQuery, { historyQuery = it }, onOpen = { title -> openChat(title) }, onDelete = { title ->
+                        val index = chats.indexOf(title)
+                        if (index >= 0) {
+                            val id = chatIds.getOrNull(index)
+                            if (id != null) prefs.edit().remove("thread_$id").apply()
+                            chats.removeAt(index)
+                            if (index < chatIds.size) chatIds.removeAt(index)
+                            chatTitleToId.remove(title)
+                            persistChatIndex()
+                        }
+                    })
                     Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
                     Page.Downloads -> DownloadsPage(downloadInfos, onCancel = { WorkManager.getInstance(context).cancelWorkById(it) })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
