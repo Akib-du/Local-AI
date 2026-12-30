@@ -112,7 +112,7 @@ private fun LocalAIApp() {
     }
     LaunchedEffect(notice) {
         if (notice.isNotBlank()) {
-            delay(3200)
+            delay(1000)
             notice = ""
         }
     }
