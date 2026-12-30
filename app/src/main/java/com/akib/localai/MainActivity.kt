@@ -504,15 +504,24 @@ private fun LocalAIApp() {
                                         sources.isNotEmpty() -> maxTokens.coerceIn(96, 256)
                                         else -> maxTokens.coerceIn(96, 256)
                                     }
-                                    activityStatus = "Preparing prompt…"
-                                    activityStatus = "Generating response…"
-                                    val generated = withContext(Dispatchers.IO) { runCatching {
-                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, responseTokenLimit, temperature)
-                                        else engine.generate(augmentedPrompt, responseTokenLimit, temperature)
-                                    }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") } }
+                                    activityStatus = "Tokenizing prompt…"
+                                    val assistantIndex = messages.size
+                                    messages.add(Message("", false))
+                                    activityStatus = "Processing prompt…"
+                                    val generated = runCatching {
+                                        if (imageForPrompt.isNotBlank()) withContext(Dispatchers.IO) {
+                                            engine.generateWithImage(augmentedPrompt, imageForPrompt, responseTokenLimit, temperature)
+                                        } else {
+                                            engine.generateStreaming(augmentedPrompt, responseTokenLimit, temperature) { partial ->
+                                                if (assistantIndex in messages.indices) messages[assistantIndex] = Message(partial, false)
+                                                activityStatus = if (partial.isBlank()) "Generating first token…" else "Generating · " + partial.trim().split(Regex("\\s+")).size + " words…"
+                                            }
+                                        }
+                                    }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") }
+                                    if (assistantIndex in messages.indices) messages[assistantIndex] = Message(generated, false)
                                     if (imageForPrompt.isNotBlank()) { selectedImagePath = ""; selectedImageName = "" }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
-                                    messages.add(Message(generated + sourceFooter, false))
+                                    if (assistantIndex in messages.indices) messages[assistantIndex] = Message(generated + sourceFooter, false)
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     persistHistory()
                                     } catch (e: Exception) {
