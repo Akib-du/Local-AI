@@ -161,11 +161,14 @@ private fun LocalAIApp() {
     }
     LaunchedEffect(downloadInfos) {
         downloadInfos.filter { it.state == WorkInfo.State.SUCCEEDED && handledDownloads.add(it.id) }.forEach { info ->
-            val path = info.outputData.getString(ModelDownloadWorker.KEY_PATH)
-            if (!path.isNullOrBlank()) runCatching { readModel(File(path)) }.onSuccess { model ->
+            val downloadedPath = info.outputData.getString(ModelDownloadWorker.KEY_PATH)
+            if (!downloadedPath.isNullOrBlank()) runCatching { readModel(File(downloadedPath)) }.onSuccess { model ->
                 if (models.none { it.path == model.path }) models.add(model)
                 notice = "Downloaded ${model.name} · ${formatBytes(model.size)}"
             }.onFailure { notice = it.message ?: "Downloaded model could not be indexed" }
+        }
+        downloadInfos.filter { it.state == WorkInfo.State.FAILED && handledDownloads.add(it.id) }.forEach { info ->
+            notice = info.outputData.getString("error") ?: "Model download failed. Check the repository and GGUF file."
         }
     }
     LaunchedEffect(notice) {
@@ -240,7 +243,9 @@ private fun LocalAIApp() {
                     prefs.edit().putString("active_model", model.name).putString("active_model_path", model.path).apply()
                     notice = model.name + " restored and ready."
                 } else {
-                    notice = "Saved model could not be restored: " + engine.lastError().take(180)
+                    selectedModel = ""
+                    prefs.edit().remove("active_model").remove("active_model_path").apply()
+                    notice = "Saved model could not be restored. It is no longer marked active. Activate it again from Model manager. " + engine.lastError().take(120)
                 }
             }
         }
@@ -416,16 +421,17 @@ private fun LocalAIApp() {
                                 isGenerating = true
                                 scope.launch {
                                     try {
-                                    val shouldSearch = searchEnabled && (autoSearch || Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
+                                    val needsCurrentInfo = Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather|who is|prime minister|president)\\b").containsMatchIn(userPrompt)
+                                    val shouldSearch = searchEnabled && (userPrompt.startsWith("/search ", true) || (autoSearch && needsCurrentInfo))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.takeLast(12).joinToString("\n") { it.body.take(2500) }).coerceAtLeast(0) }
-                                    val conversationPrompt = messages.takeLast(12).joinToString("\n") { if (it.user) "User: ${it.body.take(2500)}" else "Assistant: ${it.body.take(2500)}" } + "\nAssistant:"
+                                    val conversationPrompt = messages.takeLast(6).joinToString("\n") { if (it.user) "User: ${it.body.take(1200)}" else "Assistant: ${it.body.take(1200)}" } + "\nAssistant:"
                                     val thinkingInstruction = if (thinkingEnabled) "\n[Give a concise user-facing explanation of your approach and key steps at ${thinkingLevel.lowercase()} detail. Do not reveal private internal reasoning.]\n" else ""
-                                    val rawAugmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet.take(450)} URL: ${source.url}" }.joinToString("\n")
-                                    val augmentedPrompt = if (rawAugmentedPrompt.length > 12000) rawAugmentedPrompt.take(1000) + "\n[Older context trimmed to protect device memory.]\n" + rawAugmentedPrompt.takeLast(10500) else rawAugmentedPrompt
+                                    val rawAugmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(4).mapIndexed { index, source -> "[${index+1}] ${source.title.take(160)} — ${source.snippet.take(240)} URL: ${source.url}" }.joinToString("\n")
+                                    val augmentedPrompt = if (rawAugmentedPrompt.length > 6000) rawAugmentedPrompt.takeLast(6000) else rawAugmentedPrompt
                                     val generated = withContext(Dispatchers.IO) { runCatching {
-                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, maxTokens.coerceAtMost(768), temperature)
-                                        else engine.generate(augmentedPrompt, maxTokens.coerceAtMost(768), temperature)
+                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, maxTokens.coerceAtMost(384), temperature)
+                                        else engine.generate(augmentedPrompt, maxTokens.coerceAtMost(384), temperature)
                                     }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") } }
                                     if (imageForPrompt.isNotBlank()) { selectedImagePath = ""; selectedImageName = "" }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
@@ -458,7 +464,7 @@ private fun LocalAIApp() {
                     Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
                     Page.Downloads -> DownloadsPage(downloadInfos, onCancel = { WorkManager.getInstance(context).cancelWorkById(it) })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
-                    Page.Models -> ModelsPage(models, selectedModel, onImport = { showImportDialog = true }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
+                    Page.Models -> ModelsPage(models, if (engineReady) selectedModel else "", onImport = { showImportDialog = true }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
                         autoRestoreAttempted = true
                         modelLoadInProgress = true
                         engineReady = false
@@ -475,10 +481,14 @@ private fun LocalAIApp() {
                                     selectedModel = model.name; engineReady = true
                                     prefs.edit().putString("active_model", selectedModel).putString("active_model_path", model.path).putInt("context", contextLimit).apply()
                                     notice = "${model.name} loaded. Ready for offline chat."
-                                } else { engineReady = false; notice = "Model load failed: " + engine.lastError().take(220) }
+                                } else { engineReady = false; selectedModel = ""
+                                    prefs.edit().remove("active_model").remove("active_model_path").apply()
+                                    notice = "Model load failed; active status cleared. " + engine.lastError().take(180) }
                             } catch (e: Exception) {
                                 engineReady = false
-                                notice = "Model activation failed: " + (e.message ?: "unknown error")
+                                selectedModel = ""
+                                prefs.edit().remove("active_model").remove("active_model_path").apply()
+                                notice = "Model activation failed; active status cleared: " + (e.message ?: "unknown error")
                             } finally { modelLoadInProgress = false }
                         }
                     }, onRemove = { model ->
