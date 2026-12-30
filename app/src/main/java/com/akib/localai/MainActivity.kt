@@ -144,17 +144,27 @@ private fun LocalAIApp() {
         for (i in 0 until files.length()) docs.add(files.optString(i))
     }
     val mmprojPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && pendingModelPath.isNotBlank()) {
-            runCatching {
-                val name = queryName(context, uri) ?: "mmproj.gguf"
-                require(name.endsWith(".gguf", true)) { "Please select a GGUF mmproj file." }
-                val modelFile = File(pendingModelPath)
-                val target = File(modelFile.parentFile, modelFile.nameWithoutExtension + ".mmproj.gguf")
-                context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
-                val model = readModel(modelFile).copy(mmprojPath = target.absolutePath)
+        if (pendingModelPath.isNotBlank()) {
+            val modelFile = File(pendingModelPath)
+            if (uri != null) {
+                runCatching {
+                    val name = queryName(context, uri) ?: "mmproj.gguf"
+                    require(name.endsWith(".gguf", true)) { "Please select a GGUF mmproj file." }
+                    val target = File(modelFile.parentFile, modelFile.nameWithoutExtension + ".mmproj.gguf")
+                    context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                    val model = readModel(modelFile).copy(mmprojPath = target.absolutePath)
+                    models.removeAll { it.path == model.path }; models.add(model)
+                    notice = "Imported ${model.name} with vision projector."
+                }.onFailure {
+                    val model = readModel(modelFile)
+                    models.removeAll { it.path == model.path }; models.add(model)
+                    notice = (it.message ?: "mmproj import failed") + " Text model imported without vision."
+                }
+            } else {
+                val model = readModel(modelFile)
                 models.removeAll { it.path == model.path }; models.add(model)
-                notice = "Imported ${model.name} with vision projector."
-            }.onFailure { notice = it.message ?: "mmproj import failed" }
+                notice = "Text model imported. You can add its mmproj later by re-importing."
+            }
         }
         pendingModelPath = ""
     }
