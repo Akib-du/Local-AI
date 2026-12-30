@@ -247,7 +247,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerateWithImage(JNIEnv *env, jobject, 
     }
     mtmd_bitmap * bitmap = mtmd_helper_bitmap_init_from_file(g_mtmd, imagePath.c_str());
     if (!bitmap) return env->NewStringUTF("Could not decode image. Try JPEG or PNG.");
-    mtmd_input_text input = {prompt.c_str(), prompt.size(), true, true};
+    mtmd_input_text input = {prompt.c_str(), true, true};
     mtmd_input_chunks * chunks = mtmd_input_chunks_init();
     const mtmd_bitmap * bitmaps[] = {bitmap};
     int rc = mtmd_tokenize(g_mtmd, chunks, &input, bitmaps, 1);
