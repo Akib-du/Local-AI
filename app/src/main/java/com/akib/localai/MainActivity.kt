@@ -103,14 +103,20 @@ private fun LocalAIApp() {
     val handledDownloads = remember { mutableSetOf<UUID>() }
 
     fun enqueueModelDownload(repo: String, file: String) {
-        val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
-            .setInputData(workDataOf(ModelDownloadWorker.KEY_REPO to repo, ModelDownloadWorker.KEY_FILE to file))
-            .addTag(ModelDownloadWorker.TAG)
-            .addTag("model-file:$file")
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork("model:$repo/$file", ExistingWorkPolicy.KEEP, request)
-        page = Page.Downloads
-        notice = "Download queued: $file"
+        runCatching {
+            val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
+                .setInputData(workDataOf(ModelDownloadWorker.KEY_REPO to repo, ModelDownloadWorker.KEY_FILE to file))
+                .addTag(ModelDownloadWorker.TAG)
+                .addTag("model-file:$file")
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "local-ai-model-download-queue",
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                request
+            )
+            page = Page.Downloads
+            notice = "Download queued: $file"
+        }.onFailure { notice = "Could not start download: " + (it.message ?: "WorkManager error") }
     }
     val docs = remember { mutableStateListOf<String>() }
 
@@ -321,10 +327,20 @@ private fun LocalAIApp() {
                     Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { imagePicker.launch(arrayOf("image/*")) }, send = {
                         if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
+                            if (currentChatId.isBlank()) {
+                                val baseTitle = userPrompt.take(42).ifBlank { "New chat" }
+                                var title = baseTitle
+                                var suffix = 2
+                                while (chats.contains(title)) { title = baseTitle + " (" + suffix + ")"; suffix++ }
+                                val id = System.currentTimeMillis().toString()
+                                currentChatId = id
+                                chats.add(0, title)
+                                chatIds.add(0, id)
+                                chatTitleToId[title] = id
+                                persistChatIndex()
+                            }
                             val imageForPrompt = selectedImagePath
                             messages.add(Message(userPrompt + if (imageForPrompt.isNotBlank()) "\n[Image attached: $selectedImageName]" else "", true))
-                            chats.add(0, userPrompt.take(48))
-                            saveStringList(prefs, "chat_titles", chats)
                             persistHistory()
                             prompt = ""
                             if (!engineReady) {
