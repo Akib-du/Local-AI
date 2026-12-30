@@ -344,15 +344,25 @@ private fun writePdf(context: Context, uri: Uri, title: String, content: String)
     val pdf = PdfDocument()
     val paint = Paint().apply { textSize = 12f; color = android.graphics.Color.BLACK }
     val lines = content.lines().flatMap { line -> if (line.length < 90) listOf(line) else line.chunked(88) }
-    var page = 1; var y = 52
-    var info = PdfDocument.PageInfo.Builder(595, 842, page).create()
-    var canvas = pdf.startPage(info).canvas
+    var pageNumber = 1
+    var y = 52
+    var pageInfo = PdfDocument.PageInfo.Builder(595, 842, pageNumber).create()
+    var currentPage = pdf.startPage(pageInfo)
+    var canvas = currentPage.canvas
     canvas.drawText(title, 40f, 40f, Paint(paint).apply { textSize = 18f; isFakeBoldText = true })
     for (line in lines) {
-        if (y > 800) { pdf.finishPage(pdf.pages.last()); page++; info = PdfDocument.PageInfo.Builder(595, 842, page).create(); canvas = pdf.startPage(info).canvas; y = 48 }
-        canvas.drawText(line.take(100), 40f, y.toFloat(), paint); y += 18
+        if (y > 800) {
+            pdf.finishPage(currentPage)
+            pageNumber++
+            pageInfo = PdfDocument.PageInfo.Builder(595, 842, pageNumber).create()
+            currentPage = pdf.startPage(pageInfo)
+            canvas = currentPage.canvas
+            y = 48
+        }
+        canvas.drawText(line.take(100), 40f, y.toFloat(), paint)
+        y += 18
     }
-    pdf.finishPage(pdf.pages.last())
+    pdf.finishPage(currentPage)
     context.contentResolver.openOutputStream(uri)?.use { pdf.writeTo(it) } ?: error("Cannot write output file")
     pdf.close()
 }
