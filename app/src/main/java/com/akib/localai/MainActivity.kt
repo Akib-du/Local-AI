@@ -82,6 +82,8 @@ private fun LocalAIApp() {
     var fontScale by remember { mutableFloatStateOf(prefs.getFloat("font_scale", 1.0f)) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importMultimodal by remember { mutableStateOf(false) }
+    var isImportingModel by remember { mutableStateOf(false) }
+    var importStatus by remember { mutableStateOf("Model is importing…") }
     var pendingModelPath by remember { mutableStateOf("") }
     var selectedImagePath by remember { mutableStateOf("") }
     var selectedImageName by remember { mutableStateOf("") }
@@ -294,21 +296,43 @@ private fun LocalAIApp() {
     }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching {
-                val name = queryName(context, uri) ?: "model.gguf"
-                require(name.endsWith(".gguf", true)) { "Please select a .gguf file." }
-                val target = File(File(context.filesDir, "models").apply { mkdirs() }, name)
-                context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
-                val model = readModel(target)
-                if (importMultimodal) {
-                    pendingModelPath = target.absolutePath
-                    mmprojPicker.launch(arrayOf("*/*"))
-                    notice = "Select the matching mmproj GGUF file."
-                } else {
-                    models.removeAll { it.path == model.path }; models.add(model)
-                    notice = "Imported ${model.name} · ${formatBytes(model.size)}"
+            val multimodal = importMultimodal
+            scope.launch {
+                isImportingModel = true
+                importStatus = "Model is importing…"
+                try {
+                    val model = withContext(Dispatchers.IO) {
+                        val name = queryName(context, uri) ?: "model.gguf"
+                        require(name.endsWith(".gguf", true)) { "Please select a .gguf file." }
+                        val target = File(File(context.filesDir, "models").apply { mkdirs() }, name)
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            target.outputStream().use { output ->
+                                val buffer = ByteArray(1024 * 1024)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                }
+                                output.flush()
+                            }
+                        } ?: error("Cannot open the selected GGUF file.")
+                        readModel(target)
+                    }
+                    if (multimodal) {
+                        pendingModelPath = model.path
+                        notice = "Model imported. Select the matching mmproj GGUF file."
+                        mmprojPicker.launch(arrayOf("*/*"))
+                    } else {
+                        models.removeAll { it.path == model.path }
+                        models.add(model)
+                        notice = "Imported ${model.name} · ${formatBytes(model.size)}"
+                    }
+                } catch (e: Exception) {
+                    notice = e.message ?: "Model import failed"
+                } finally {
+                    isImportingModel = false
                 }
-            }.onFailure { notice = it.message ?: "Model import failed" }
+            }
         }
     }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -560,6 +584,33 @@ private fun LocalAIApp() {
                         onImport = { page = Page.Models }
                     )
                     Page.About -> AboutPage()
+                }
+                if (isImportingModel) {
+                    Box(
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            tonalElevation = 6.dp,
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.padding(28.dp).fillMaxWidth(0.82f)
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text("Model is importing", fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(importStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                                    Text("Please keep the app open.", fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                        }
+                    }
                 }
                 if (showImportDialog) {
                     AlertDialog(
