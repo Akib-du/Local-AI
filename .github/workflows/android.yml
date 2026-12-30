@@ -1,4 +1,4 @@
-name: Android ARM64 build # rebuild after native API compatibility fix
+name: Android ARM64 build # build Exa + You.com MCP + DuckDuckGo search integration
 on:
   push:
     branches: [main]
