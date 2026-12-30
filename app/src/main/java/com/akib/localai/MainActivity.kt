@@ -281,7 +281,7 @@ private fun LocalAIApp() {
                     Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
                     Page.Downloads -> DownloadsPage(downloadInfos, onCancel = { WorkManager.getInstance(context).cancelWorkById(it) })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
-                    Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
+                    Page.Models -> ModelsPage(models, selectedModel, onImport = { showImportDialog = true }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
                         notice = "Loading ${model.name}…"
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
@@ -308,6 +308,24 @@ private fun LocalAIApp() {
                             }
                         }
                     }, confirmButton = { TextButton(onClick = { drawer = false }) { Text("Close") } })
+                }
+                if (showImportDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showImportDialog = false },
+                        title = { Text("Import GGUF model") },
+                        text = {
+                            Column {
+                                Text("Does this model use a separate vision projector?")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Multimodal support", modifier = Modifier.weight(1f))
+                                    Switch(checked = importMultimodal, onCheckedChange = { importMultimodal = it })
+                                }
+                                if (importMultimodal) Text("You will select the model GGUF, then its matching mmproj GGUF.", fontSize = 12.sp)
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { showImportDialog = false; modelPicker.launch(arrayOf("*/*")) }) { Text("Continue") } },
+                        dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Cancel") } }
+                    )
                 }
                 if (notice.isNotBlank()) {
                     Snackbar(modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp), action = { TextButton(onClick = { notice = "" }) { Text("Dismiss") } }) { Text(notice) }
@@ -549,7 +567,8 @@ private fun readModel(file: File): LocalModel {
     val sample = String(header, 0, n.coerceAtLeast(0), Charsets.ISO_8859_1)
     val ctx = Regex("context_length.{0,16}?([0-9]{3,6})").find(sample)?.groupValues?.get(1)?.toIntOrNull() ?: 4096
     val quant = Regex("Q[0-9]_[A-Z0-9_]+").find(sample)?.value ?: "GGUF"
-    return LocalModel(file.nameWithoutExtension, file.absolutePath, file.length(), quant, ctx.coerceIn(2048, 131072))
+    val mmproj = File(file.parentFile, file.nameWithoutExtension + ".mmproj.gguf").takeIf { it.isFile }?.absolutePath
+    return LocalModel(file.nameWithoutExtension, file.absolutePath, file.length(), quant, ctx.coerceIn(2048, 131072), mmproj)
 }
 private fun queryName(context: Context, uri: Uri): String? = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
 private fun formatBytes(bytes: Long): String = if (bytes >= 1024L*1024*1024) "${"%.1f".format(bytes / (1024.0*1024*1024))} GB" else "${"%.0f".format(bytes / (1024.0*1024))} MB"
