@@ -100,6 +100,18 @@ private fun LocalAIApp() {
     val chatTitleToId = remember { mutableStateMapOf<String, String>() }
     var currentChatId by remember { mutableStateOf(prefs.getString("current_chat_id", "") ?: "") }
     var modelLoadInProgress by remember { mutableStateOf((prefs.getString("active_model", "") ?: "").isNotBlank()) }
+    var modelLoadElapsedSeconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(modelLoadInProgress) {
+        if (!modelLoadInProgress) {
+            modelLoadElapsedSeconds = 0
+        } else {
+            val startedAt = System.currentTimeMillis()
+            while (modelLoadInProgress) {
+                modelLoadElapsedSeconds = ((System.currentTimeMillis() - startedAt) / 1000L).toInt()
+                delay(1000)
+            }
+        }
+    }
     var autoRestoreAttempted by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val downloadInfos by remember { WorkManager.getInstance(context).getWorkInfosByTagFlow(ModelDownloadWorker.TAG) }.collectAsState(initial = emptyList())
@@ -391,7 +403,22 @@ private fun LocalAIApp() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Column { Text(if (page == Page.Chat) "Local AI" else page.label, fontWeight = FontWeight.SemiBold); Text(if (modelLoadInProgress) "Restoring saved model…" else if (selectedModel.isBlank() || !engineReady) "No model loaded" else selectedModel, fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary) } },
+                    title = { Column {
+                        Text(if (page == Page.Chat) "Local AI" else page.label, fontWeight = FontWeight.SemiBold)
+                        if (modelLoadInProgress) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.5.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (modelLoadElapsedSeconds >= 15) "Loading model… ${modelLoadElapsedSeconds}s · large models can take time"
+                                    else "Restoring saved model… ${modelLoadElapsedSeconds}s",
+                                    fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary, maxLines = 1
+                                )
+                            }
+                        } else {
+                            Text(if (selectedModel.isBlank() || !engineReady) "No model loaded" else selectedModel, fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+                        }
+                    } },
                     navigationIcon = { IconButton(onClick = { scope.launch { drawerState.open() } }) { Icon(Icons.Outlined.Menu, "Open side panel") } },
                     actions = { IconButton(onClick = { page = Page.Models }) { Icon(Icons.Outlined.Memory, "Models") } }
                 )
