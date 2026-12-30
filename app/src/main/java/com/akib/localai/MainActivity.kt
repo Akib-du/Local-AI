@@ -65,7 +65,6 @@ private fun LocalAIApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("local_ai", Context.MODE_PRIVATE) }
     var page by remember { mutableStateOf(Page.Chat) }
-    var drawer by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
     var temperature by remember { mutableFloatStateOf(prefs.getFloat("temperature", 0.7f)) }
@@ -94,6 +93,12 @@ private fun LocalAIApp() {
     val messages = remember { mutableStateListOf<Message>() }
     val models = remember { mutableStateListOf<LocalModel>() }
     val chats = remember { mutableStateListOf<String>() }
+    val chatIds = remember { mutableStateListOf<String>() }
+    val chatTitleToId = remember { mutableStateMapOf<String, String>() }
+    var currentChatId by remember { mutableStateOf(prefs.getString("current_chat_id", "") ?: "") }
+    var modelLoadInProgress by remember { mutableStateOf(false) }
+    var autoRestoreAttempted by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val downloadInfos by remember { WorkManager.getInstance(context).getWorkInfosByTagFlow(ModelDownloadWorker.TAG) }.collectAsState(initial = emptyList())
     val handledDownloads = remember { mutableSetOf<UUID>() }
 
@@ -112,7 +117,42 @@ private fun LocalAIApp() {
     fun persistHistory() {
         val arr = JSONArray()
         messages.forEach { arr.put(JSONObject().put("body", it.body).put("user", it.user)) }
-        prefs.edit().putString("messages", arr.toString()).apply()
+        prefs.edit().putString("messages", arr.toString()).apply {
+            if (currentChatId.isNotBlank()) putString("thread_$currentChatId", arr.toString())
+            putString("current_chat_id", currentChatId)
+        }
+    }
+    fun persistChatIndex() {
+        saveStringList(prefs, "chat_titles", chats)
+        saveStringList(prefs, "chat_ids", chatIds)
+    }
+    fun startNewChat() {
+        persistHistory()
+        messages.clear()
+        currentChatId = ""
+        contextUsed = 0
+        prompt = ""
+        prefs.edit().putString("current_chat_id", "").apply()
+        page = Page.Chat
+        scope.launch { drawerState.close() }
+    }
+    fun openChat(title: String) {
+        val id = chatTitleToId[title] ?: return
+        val fallback = if (id == chatIds.firstOrNull()) prefs.getString("messages", "[]") else "[]"
+        val raw = prefs.getString("thread_$id", fallback)
+        messages.clear()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val item = arr.getJSONObject(i)
+                messages.add(Message(item.optString("body"), item.optBoolean("user")))
+            }
+        }
+        currentChatId = id
+        prefs.edit().putString("current_chat_id", id).apply()
+        contextUsed = 0
+        page = Page.Chat
+        scope.launch { drawerState.close() }
     }
     LaunchedEffect(downloadInfos) {
         downloadInfos.filter { it.state == WorkInfo.State.SUCCEEDED && handledDownloads.add(it.id) }.forEach { info ->
@@ -141,7 +181,27 @@ private fun LocalAIApp() {
             models.add(readModel(it))
         }
         val hist = JSONArray(prefs.getString("chat_titles", "[]"))
-        for (i in 0 until hist.length()) chats.add(hist.optString(i))
+        val savedIds = JSONArray(prefs.getString("chat_ids", "[]"))
+        for (i in 0 until hist.length()) {
+            val title = hist.optString(i)
+            val id = savedIds.optString(i, "legacy_$i")
+            chats.add(title)
+            chatIds.add(id)
+            chatTitleToId[title] = id
+        }
+        val selectedRaw = if (currentChatId.isNotBlank()) prefs.getString("thread_$currentChatId", null) else null
+        val restoredRaw = selectedRaw ?: prefs.getString("messages", "[]")
+        if (messages.isEmpty()) runCatching {
+            val arr = JSONArray(restoredRaw)
+            for (i in 0 until arr.length()) {
+                val item = arr.getJSONObject(i)
+                messages.add(Message(item.optString("body"), item.optBoolean("user")))
+            }
+        }
+        if (currentChatId.isBlank() && chats.isNotEmpty()) {
+            currentChatId = chatIds.first()
+            prefs.edit().putString("current_chat_id", currentChatId).putString("thread_$currentChatId", prefs.getString("messages", "[]")).apply()
+        }
         val files = JSONArray(prefs.getString("documents", "[]"))
         for (i in 0 until files.length()) docs.add(files.optString(i))
     }
