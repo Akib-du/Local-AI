@@ -119,6 +119,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring jprompt, jint maxTokens, jfloat temperature) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_model || !g_ctx || !g_vocab) return env->NewStringUTF("No model is loaded.");
+    { std::lock_guard<std::mutex> streamLock(g_stream_mutex); g_stream_text.clear(); }
     const char *raw = env->GetStringUTFChars(jprompt, nullptr);
     if (!raw) return env->NewStringUTF("Unable to read prompt.");
     std::string prompt(raw);
@@ -183,7 +184,6 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     }
     const auto decodeStart = std::chrono::steady_clock::now();
     std::string output;
-    { std::lock_guard<std::mutex> streamLock(g_stream_mutex); g_stream_text.clear(); }
     const int limit = maxOutput;
     int generatedTokens = 0;
     for (int i = 0; i < limit; ++i) {
