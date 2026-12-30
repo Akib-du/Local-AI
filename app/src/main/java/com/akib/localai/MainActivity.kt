@@ -480,9 +480,17 @@ private fun LocalAIApp() {
                                     val needsCurrentInfo = Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather|who is|prime minister|president)\\b").containsMatchIn(userPrompt)
                                     val shouldSearch = searchEnabled && (userPrompt.startsWith("/search ", true) || (autoSearch && needsCurrentInfo))
                                     if (shouldSearch) activityStatus = "Searching the web…"
-                                    val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
-                                    if (shouldSearch && sources.isNotEmpty()) activityStatus = "Reviewing search results…"
-                                    activityStatus = "Thinking…"
+                                    val searchAttempt = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) } } else Result.success(emptyList())
+                                    val sources = searchAttempt.getOrDefault(emptyList())
+                                    val searchError = searchAttempt.exceptionOrNull()?.message
+                                    if (shouldSearch) {
+                                        activityStatus = when {
+                                            sources.isNotEmpty() -> "Found ${sources.size} sources · Preparing model…"
+                                            searchError != null -> "Web search failed · Continuing without web data"
+                                            else -> "No web search requested"
+                                        }
+                                    }
+                                    if (!shouldSearch || (sources.isEmpty() && searchError == null)) activityStatus = "Thinking…"
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.takeLast(12).joinToString("\n") { it.body.take(2500) }).coerceAtLeast(0) }
                                     val isSimpleGreeting = userPrompt.trim().matches(Regex("(?i)(hi|hello|hey|hello there|hey there|good morning|good afternoon|good evening|how are you)[!.? ]*"))
                                     // Keep the prompt short on ordinary chats to reduce CPU prefill time on mobile.
@@ -496,7 +504,12 @@ private fun LocalAIApp() {
                                             if (it.user) "User: ${it.body.take(limit)}" else "Assistant: ${it.body.take(limit)}"
                                         } + "\n\nCurrent user message:\n" + recentMessages.last().body.take(if (isSimpleGreeting) 240 else 700)
                                     }
-                                    val rawAugmentedPrompt = if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.take(3).mapIndexed { index, source -> "[${index+1}] ${source.title.take(120)} — ${source.snippet.take(180)} URL: ${source.url}" }.joinToString("\n")
+                                    val searchContext = when {
+                                        sources.isNotEmpty() -> "\n\nVerified web search results (${sources.size} sources; prioritize these, distinguish source claims, and do not invent citations):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title.take(160)} — ${source.snippet.take(320)} URL: ${source.url}" }.joinToString("\n")
+                                        searchError != null -> "\n\nWEB SEARCH FAILED: ${searchError.take(220)}. You have no live web evidence. Do not claim that you searched, do not invent sources, and clearly say current information could not be verified."
+                                        else -> ""
+                                    }
+                                    val rawAugmentedPrompt = conversationPrompt + searchContext
                                     val augmentedPrompt = if (rawAugmentedPrompt.length > 3200) rawAugmentedPrompt.takeLast(3200) else rawAugmentedPrompt
                                     val responseTokenLimit = when {
                                         imageForPrompt.isNotBlank() -> maxTokens.coerceIn(64, 256)
@@ -520,7 +533,18 @@ private fun LocalAIApp() {
                                     }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") }
                                     if (assistantIndex in messages.indices) messages[assistantIndex] = Message(generated, false)
                                     if (imageForPrompt.isNotBlank()) { selectedImagePath = ""; selectedImageName = "" }
-                                    val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
+                                    val sourceFooter = buildString {
+                                        if (sources.isNotEmpty()) {
+                                            append("\n\nSources:\n")
+                                            sources.forEachIndexed { index, source -> append("[${index+1}] ${source.title} — ${source.url}\n") }
+                                            append("Search status: Success · ${sources.size} sources · " + sources.firstOrNull()?.provider.orEmpty())
+                                        } else if (searchError != null) {
+                                            append("\n\nWeb search status: Failed — ${searchError.take(220)}")
+                                            append("\nThe response above was generated without live web sources.")
+                                        } else if (shouldSearch) {
+                                            append("\n\nWeb search status: No results found.")
+                                        }
+                                    }
                                     if (assistantIndex in messages.indices) messages[assistantIndex] = Message(generated + sourceFooter, false)
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     persistHistory()
@@ -691,8 +715,40 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                 items(messages.size) { index ->
                     val message = messages[index]
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.user) Alignment.End else Alignment.Start) {
+                        val sourceMarker = message.body.lastIndexOf("\\n\\nSources:\\n")
+                        val failureMarker = message.body.lastIndexOf("\\n\\nWeb search status:")
+                        val marker = maxOf(sourceMarker, failureMarker)
+                        val visibleBody = if (marker >= 0) message.body.substring(0, marker) else message.body
                         Surface(color = if (message.user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp)) {
-                            Text(message.body, Modifier.widthIn(max = 310.dp).padding(14.dp))
+                            Text(visibleBody, Modifier.widthIn(max = 310.dp).padding(14.dp))
+                        }
+                        if (!message.user && sourceMarker >= 0) {
+                            val sourceBlock = message.body.substring(sourceMarker + "\\n\\nSources:\\n".length)
+                            val sourceLines = sourceBlock.lines().filter { it.startsWith("[") && it.contains(" — https://") || it.startsWith("[") && it.contains(" — http://") }
+                            if (sourceLines.isNotEmpty()) {
+                                Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("WEB SOURCES · ${sourceLines.size}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                                    sourceLines.forEach { line ->
+                                        val url = Regex("https?://\\\\S+").find(line)?.value?.trimEnd('.', ',', ')', ']') ?: ""
+                                        val title = line.substringAfter("] ").substringBefore(" — ")
+                                        if (url.isNotBlank()) Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth().clickable { runCatching { openUrl(context, url) } }
+                                        ) {
+                                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Outlined.Language, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(title, Modifier.weight(1f), fontSize = 12.sp, maxLines = 2, color = MaterialTheme.colorScheme.primary)
+                                                Icon(Icons.Outlined.OpenInNew, "Open source", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                                            }
+                                        }
+                                    }
+                                    Text(sourceBlock.lineSequence().firstOrNull { it.startsWith("Search status:") }.orEmpty(), fontSize = 10.sp, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                        } else if (!message.user && failureMarker >= 0) {
+                            Text(message.body.substring(failureMarker + 2), Modifier.padding(start = 6.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                         }
                         if (!message.user) {
                             Row(Modifier.padding(start = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
