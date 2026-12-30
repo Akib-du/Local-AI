@@ -72,7 +72,7 @@ private fun LocalAIApp() {
     var contextLimit by remember { mutableIntStateOf(prefs.getInt("context", 4096)) }
     var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", false)) }
     var citations by remember { mutableStateOf(prefs.getBoolean("citations", true)) }
-    var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", false)) }
+    var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", true)) }
     var thinkingEnabled by remember { mutableStateOf(prefs.getBoolean("thinking_enabled", false)) }
     var thinkingLevel by remember { mutableStateOf(prefs.getString("thinking_level", "Medium") ?: "Medium") }
     var fontScale by remember { mutableFloatStateOf(prefs.getFloat("font_scale", 1.0f)) }
@@ -418,7 +418,7 @@ private fun LocalAIApp() {
                                     try {
                                     val shouldSearch = searchEnabled || (autoSearch && Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
-                                    contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
+                                    contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.takeLast(12).joinToString("\n") { it.body.take(2500) }).coerceAtLeast(0) }
                                     val conversationPrompt = messages.takeLast(12).joinToString("\n") { if (it.user) "User: ${it.body.take(2500)}" else "Assistant: ${it.body.take(2500)}" } + "\nAssistant:"
                                     val thinkingInstruction = if (thinkingEnabled) "\n[Give a concise user-facing explanation of your approach and key steps at ${thinkingLevel.lowercase()} detail. Do not reveal private internal reasoning.]\n" else ""
                                     val rawAugmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet.take(450)} URL: ${source.url}" }.joinToString("\n")
@@ -459,21 +459,29 @@ private fun LocalAIApp() {
                     Page.Downloads -> DownloadsPage(downloadInfos, onCancel = { WorkManager.getInstance(context).cancelWorkById(it) })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
                     Page.Models -> ModelsPage(models, selectedModel, onImport = { showImportDialog = true }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
+                        autoRestoreAttempted = true
+                        modelLoadInProgress = true
+                        engineReady = false
                         notice = "Loading ${model.name}…"
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                val threads = minOf(3, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
-                                val requestedContext = contextLimit.coerceIn(2048, 4096)
-                                val firstTry = runCatching { engine.load(model.path, model.mmprojPath ?: "", requestedContext, 0, threads) }.getOrDefault(false)
-                                if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
-                            }
-                            if (ok) {
-                                selectedModel = model.name; engineReady = true
-                                prefs.edit().putString("active_model", selectedModel).putString("active_model_path", model.path).putInt("context", contextLimit).apply()
-                                notice = "${model.name} loaded. Ready for offline chat."
-                            } else { engineReady = false; notice = "Model load failed: " + engine.lastError().take(220) }
+                            try {
+                                val ok = withContext(Dispatchers.IO) {
+                                    val threads = minOf(3, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
+                                    val requestedContext = contextLimit.coerceIn(2048, 4096)
+                                    val firstTry = runCatching { engine.load(model.path, model.mmprojPath ?: "", requestedContext, 0, threads) }.getOrDefault(false)
+                                    if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
+                                }
+                                if (ok) {
+                                    selectedModel = model.name; engineReady = true
+                                    prefs.edit().putString("active_model", selectedModel).putString("active_model_path", model.path).putInt("context", contextLimit).apply()
+                                    notice = "${model.name} loaded. Ready for offline chat."
+                                } else { engineReady = false; notice = "Model load failed: " + engine.lastError().take(220) }
+                            } catch (e: Exception) {
+                                engineReady = false
+                                notice = "Model activation failed: " + (e.message ?: "unknown error")
+                            } finally { modelLoadInProgress = false }
                         }
-                    }, onRemove = { model -> if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").remove("active_model_path").apply() }; File(model.path).delete(); models.remove(model) })
+                    }, onRemove =
                     Page.Settings -> SettingsPage(
                         dark = dark,
                         setDark = { value: Boolean -> dark = value; prefs.edit().putBoolean("dark", value).apply() },
