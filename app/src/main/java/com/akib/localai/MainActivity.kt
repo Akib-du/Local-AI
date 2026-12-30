@@ -438,7 +438,7 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
             if (models.isEmpty()) EmptyState("No models installed", "Import a GGUF file from your device.")
             LazyColumn(Modifier.weight(1f)) {
                 items(models) { model ->
-                    ListItem(headlineContent = { Text(model.name) }, supportingContent = { Text("${formatBytes(model.size)} · ${model.quant} · context ${model.context}") }, overlineContent = { Text(if (active == model.name) "ACTIVE" else "INSTALLED") }, trailingContent = {
+                    ListItem(headlineContent = { Text(model.name) }, supportingContent = { Text("${formatBytes(model.size)} · ${model.quant} · context ${model.context}" + if (model.mmprojPath != null) " · Vision ready" else "") }, overlineContent = { Text(if (active == model.name) "ACTIVE" else "INSTALLED") }, trailingContent = {
                         Row { if (active != model.name) IconButton(onClick = { onActivate(model) }) { Icon(Icons.Outlined.CheckCircleOutline, "Activate") }; IconButton(onClick = { onRemove(model) }) { Icon(Icons.Outlined.DeleteOutline, "Remove") } }
                     })
                     HorizontalDivider()
