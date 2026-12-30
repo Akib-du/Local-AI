@@ -180,8 +180,12 @@ private fun LocalAIApp() {
                             } else {
                                 isGenerating = true
                                 scope.launch {
-                                    val answer = withContext(Dispatchers.IO) { runCatching { engine.generate(userPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
-                                    messages.add(Message(answer, false))
+                                    val shouldSearch = searchEnabled && (autoSearch || Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
+                                    val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
+                                    val augmentedPrompt = if (sources.isEmpty()) userPrompt else userPrompt + "\\n\\nWeb search results (use these sources; do not invent facts):\\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\\n")
+                                    val generated = withContext(Dispatchers.IO) { runCatching { engine.generate(augmentedPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
+                                    val sourceFooter = if (citations && sources.isNotEmpty()) "\\n\\nSources:\\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\\n") else ""
+                                    messages.add(Message(generated + sourceFooter, false))
                                     persistHistory()
                                     isGenerating = false
                                 }
