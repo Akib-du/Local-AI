@@ -335,6 +335,48 @@ private fun LocalAIApp() {
     MaterialTheme(colorScheme = scheme) {
         val scaledDensity = androidx.compose.ui.unit.Density(density = LocalDensity.current.density, fontScale = fontScale)
         CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                ModalDrawerSheet {
+                    Column(Modifier.fillMaxHeight().width(300.dp).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Local AI", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+                        }
+                        Button(onClick = { startNewChat() }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Outlined.Add, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("New chat")
+                        }
+                        SectionTitle("CHAT HISTORY")
+                        if (chats.isEmpty()) {
+                            EmptyState("No chat history", "Start a new chat to see it here.")
+                        } else {
+                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                items(chats) { title ->
+                                    NavigationDrawerItem(
+                                        label = { Text(title, maxLines = 1) },
+                                        selected = chatTitleToId[title] == currentChatId,
+                                        icon = { Icon(Icons.Outlined.ChatBubbleOutline, null) },
+                                        onClick = { openChat(title) }
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        NavigationDrawerItem(label = { Text("Files & documents") }, selected = page == Page.Files || page == Page.Documents, icon = { Icon(Icons.Outlined.FolderOpen, null) }, onClick = { page = Page.Files; scope.launch { drawerState.close() } })
+                        NavigationDrawerItem(label = { Text("Model manager") }, selected = page == Page.Models, icon = { Icon(Icons.Outlined.Memory, null) }, onClick = { page = Page.Models; scope.launch { drawerState.close() } })
+                        NavigationDrawerItem(label = { Text("Downloads") }, selected = page == Page.Downloads, icon = { Icon(Icons.Outlined.Download, null) }, onClick = { page = Page.Downloads; scope.launch { drawerState.close() } })
+                        Spacer(Modifier.weight(1f))
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        NavigationDrawerItem(label = { Text("Settings") }, selected = page == Page.Settings, icon = { Icon(Icons.Outlined.Settings, null) }, onClick = { page = Page.Settings; scope.launch { drawerState.close() } })
+                        NavigationDrawerItem(label = { Text("About") }, selected = page == Page.About, icon = { Icon(Icons.Outlined.Info, null) }, onClick = { page = Page.About; scope.launch { drawerState.close() } })
+                    }
+                }
+            }
+        ) {
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -461,6 +503,7 @@ private fun LocalAIApp() {
                     Snackbar(modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp), action = { TextButton(onClick = { notice = "" }) { Text("Dismiss") } }) { Text(notice) }
                 }
             }
+        }
         }
         }
     }
