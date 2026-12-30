@@ -320,7 +320,25 @@ private fun LocalAIApp() {
                             } else { engineReady = false; notice = "Model load failed: " + engine.lastError().take(220) }
                         }
                     }, onRemove = { model -> if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").apply() }; File(model.path).delete(); models.remove(model) })
-                    Page.Settings -> SettingsPage(dark, { dark = it; prefs.edit().putBoolean("dark", it).apply() }, fontScale, { fontScale = it; prefs.edit().putFloat("font_scale", it).apply() }, temperature, { temperature = it; prefs.edit().putFloat("temperature", it).apply() }, maxTokens, { maxTokens = it; prefs.edit().putInt("max_tokens", it).apply() }, contextLimit, { contextLimit = it; prefs.edit().putInt("context", it).apply() }, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, autoSearch, { autoSearch = it; prefs.edit().putBoolean("auto_search", it).apply() }, citations, { citations = it; prefs.edit().putBoolean("citations", it).apply() }, onImport = { page = Page.Models })
+                    Page.Settings -> SettingsPage(
+                        dark = dark,
+                        setDark = { value: Boolean -> dark = value; prefs.edit().putBoolean("dark", value).apply() },
+                        fontScale = fontScale,
+                        setFontScale = { value: Float -> fontScale = value; prefs.edit().putFloat("font_scale", value).apply() },
+                        temperature = temperature,
+                        setTemperature = { value: Float -> temperature = value; prefs.edit().putFloat("temperature", value).apply() },
+                        maxTokens = maxTokens,
+                        setMaxTokens = { value: Int -> maxTokens = value; prefs.edit().putInt("max_tokens", value).apply() },
+                        context = contextLimit,
+                        setContext = { value: Int -> contextLimit = value; prefs.edit().putInt("context", value).apply() },
+                        search = searchEnabled,
+                        setSearch = { value: Boolean -> searchEnabled = value; prefs.edit().putBoolean("search", value).apply() },
+                        auto = autoSearch,
+                        setAuto = { value: Boolean -> autoSearch = value; prefs.edit().putBoolean("auto_search", value).apply() },
+                        citations = citations,
+                        setCitations = { value: Boolean -> citations = value; prefs.edit().putBoolean("citations", value).apply() },
+                        onImport = { page = Page.Models }
+                    )
                     Page.About -> AboutPage()
                 }
                 if (drawer) {
