@@ -481,7 +481,17 @@ private fun LocalAIApp() {
                                 notice = "Model activation failed: " + (e.message ?: "unknown error")
                             } finally { modelLoadInProgress = false }
                         }
-                    }, onRemove =
+                    }, onRemove = { model ->
+                        if (selectedModel == model.name) {
+                            engine.unload()
+                            engineReady = false
+                            selectedModel = ""
+                            prefs.edit().remove("active_model").remove("active_model_path").apply()
+                        }
+                        File(model.path).delete()
+                        model.mmprojPath?.let { File(it).delete() }
+                        models.remove(model)
+                    })
                     Page.Settings -> SettingsPage(
                         dark = dark,
                         setDark = { value: Boolean -> dark = value; prefs.edit().putBoolean("dark", value).apply() },
