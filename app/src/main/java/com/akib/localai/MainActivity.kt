@@ -119,7 +119,7 @@ private fun LocalAIApp() {
         if (uri != null) {
             runCatching { AttachmentReader.import(context, uri) }
                 .onSuccess { attachment ->
-                    val extracted = if (attachment.text.isNotBlank()) "\\n\\nExtracted content:\\n${attachment.text}" else "\\nStored locally: ${attachment.path}"
+                    val extracted = if (attachment.text.isNotBlank()) "\n\nExtracted content:\n${attachment.text}" else "\nStored locally: ${attachment.path}"
                     messages.add(Message("Attached file: ${attachment.name}$extracted", true))
                     persistHistory()
                     notice = if (attachment.text.isNotBlank()) "Attached and extracted text from ${attachment.name}" else "File saved locally; text extraction is unavailable for this format."
