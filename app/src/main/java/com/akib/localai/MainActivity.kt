@@ -117,10 +117,14 @@ private fun LocalAIApp() {
     }
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val name = queryName(context, uri) ?: "Attachment"
-            messages.add(Message("Attached: $name", true))
-            persistHistory()
-            notice = "File attached. Text extraction is not available for every format yet."
+            runCatching { AttachmentReader.import(context, uri) }
+                .onSuccess { attachment ->
+                    val extracted = if (attachment.text.isNotBlank()) "\\n\\nExtracted content:\\n${attachment.text}" else "\\nStored locally: ${attachment.path}"
+                    messages.add(Message("Attached file: ${attachment.name}$extracted", true))
+                    persistHistory()
+                    notice = if (attachment.text.isNotBlank()) "Attached and extracted text from ${attachment.name}" else "File saved locally; text extraction is unavailable for this format."
+                }
+                .onFailure { notice = it.message ?: "Attachment import failed" }
         }
     }
     val pdfSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
