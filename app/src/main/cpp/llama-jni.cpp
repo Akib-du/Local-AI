@@ -17,6 +17,7 @@ static llama_context *g_ctx = nullptr;
 static mtmd_context *g_mtmd = nullptr;
 static const llama_vocab *g_vocab = nullptr;
 static std::mutex g_mutex;
+static int g_active_threads = 4;
 static std::string g_last_error = "No model load attempt yet.";
 static jstring localai_new_jstring(JNIEnv * env, const std::string & value) {
     std::vector<jchar> utf16;
@@ -79,6 +80,7 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
     ctxParams.n_ubatch = 256;
     ctxParams.n_threads = std::max(1, (int)threads);
     ctxParams.n_threads_batch = std::max(1, (int)threads);
+    g_active_threads = std::max(1, (int)threads);
     g_ctx = llama_init_from_model(g_model, ctxParams);
     if (!g_ctx) { g_last_error = "Model weights loaded, but llama_context creation failed. Reduce context size or free RAM."; llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
     g_vocab = llama_model_get_vocab(g_model);
@@ -146,13 +148,13 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     const int availablePrompt = (int)contextSize - maxOutput - 8;
     if (availablePrompt < 32) return env->NewStringUTF("Model context is too small for this response.");
     if (count > availablePrompt) { tokens.erase(tokens.begin(), tokens.begin() + (count - availablePrompt)); count = (int32_t)tokens.size(); }
-    llama_batch batch = llama_batch_init(128, 0, 1);
+    llama_batch batch = llama_batch_init(256, 0, 1);
     if (!batch.token) return env->NewStringUTF("Unable to allocate prompt batch. Reduce context length or free memory.");
     int nPast = 0;
     const auto prefillStart = std::chrono::steady_clock::now();
     while (nPast < count) {
         batch.n_tokens = 0;
-        const int end = std::min((int)count, nPast + 128);
+        const int end = std::min((int)count, nPast + 256);
         for (int i = nPast; i < end; ++i) {
             const int j = batch.n_tokens++;
             batch.token[j] = tokens[(size_t)i];
@@ -200,7 +202,7 @@ Java_com_akib_localai_LlamaEngine_nativeGenerate(JNIEnv *env, jobject, jstring j
     }
     const double decodeSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - decodeStart).count();
     const double tokensPerSecond = decodeSeconds > 0.0 ? generatedTokens / decodeSeconds : 0.0;
-    __android_log_print(ANDROID_LOG_INFO, "LocalAI-Benchmark", "prompt_tokens=%d prefill_ms=%.1f decode_tokens=%d decode_seconds=%.3f tokens_per_second=%.2f threads=%d batch=512 ubatch=256", count, prefillMs, generatedTokens, decodeSeconds, tokensPerSecond, (int)ctxParams.n_threads);
+    __android_log_print(ANDROID_LOG_INFO, "LocalAI-Benchmark", "prompt_tokens=%d prefill_ms=%.1f decode_tokens=%d decode_seconds=%.3f tokens_per_second=%.2f threads=%d batch=512 ubatch=256", count, prefillMs, generatedTokens, decodeSeconds, tokensPerSecond, g_active_threads);
     llama_sampler_free(sampler);
     llama_batch_free(batch);
     return localai_new_jstring(env, output);
