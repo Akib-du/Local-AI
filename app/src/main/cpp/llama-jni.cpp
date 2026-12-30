@@ -68,6 +68,8 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
         if (stat(mmprojPath, &mmInfo) != 0 || !S_ISREG(mmInfo.st_mode)) {
             g_last_error = "The selected mmproj file is missing or unreadable.";
             env->ReleaseStringUTFChars(jmmproj, mmprojPath);
+            llama_free(g_ctx); g_ctx = nullptr;
+            llama_model_free(g_model); g_model = nullptr; g_vocab = nullptr;
             return JNI_FALSE;
         }
         auto mmParams = mtmd_context_params_default();
@@ -79,6 +81,8 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
         if (!g_mtmd || !mtmd_support_vision(g_mtmd)) {
             g_last_error = "Could not initialize vision projector. The mmproj may not match this GGUF model.";
             if (g_mtmd) { mtmd_free(g_mtmd); g_mtmd = nullptr; }
+            llama_free(g_ctx); g_ctx = nullptr;
+            llama_model_free(g_model); g_model = nullptr; g_vocab = nullptr;
             return JNI_FALSE;
         }
     } else if (mmprojPath) {
