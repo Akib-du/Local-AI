@@ -3,6 +3,8 @@ package com.akib.localai
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
@@ -191,7 +193,7 @@ private fun LocalAIApp() {
         if (uri != null) runCatching {
             val name = queryName(context, uri) ?: "image.jpg"
             val target = File(File(context.filesDir, "images").apply { mkdirs() }, "image_" + System.currentTimeMillis() + "_" + name)
-            context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+            copyImageForVision(context, uri, target)
             selectedImagePath = target.absolutePath
             selectedImageName = name
             notice = "Image attached: $name"
@@ -581,6 +583,20 @@ private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: F
 @Composable private fun SettingRow(title: String, subtitle: String, onClick: () -> Unit) { ListItem(headlineContent = { Text(title) }, supportingContent = { Text(subtitle) }, trailingContent = { Icon(Icons.Outlined.ChevronRight, null) }, modifier = Modifier.clickable(onClick = onClick)) }
 @Composable private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) { ListItem(headlineContent = { Text(title) }, supportingContent = { Text(subtitle) }, trailingContent = { Switch(checked, onChange) }) }
 
+private fun copyImageForVision(context: Context, uri: Uri, target: File) {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: error("Cannot read image.")
+    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported or corrupt image." }
+    var sample = 1
+    while (bounds.outWidth / sample > 2400 || bounds.outHeight / sample > 2400) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 }
+    val decoded = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: error("Could not decode image.")
+    val scale = minOf(1.0, 1600.0 / maxOf(decoded.width, decoded.height))
+    val resized = if (scale < 1.0) Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true) else decoded
+    target.outputStream().use { out -> if (!resized.compress(Bitmap.CompressFormat.JPEG, 88, out)) error("Could not encode resized image.") }
+    if (resized !== decoded) resized.recycle()
+    decoded.recycle()
+}
 private fun readModel(file: File): LocalModel {
     val header = ByteArray(4096)
     val n = file.inputStream().use { it.read(header) }
