@@ -283,7 +283,7 @@ private fun LocalAIApp() {
                                     } finally {
                                         isGenerating = false
                                     }
-
+                                }
                             }
                         }
                     }, search = {
