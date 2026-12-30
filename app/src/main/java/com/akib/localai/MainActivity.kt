@@ -70,7 +70,7 @@ private fun LocalAIApp() {
     var temperature by remember { mutableFloatStateOf(prefs.getFloat("temperature", 0.7f)) }
     var maxTokens by remember { mutableIntStateOf(prefs.getInt("max_tokens", 512)) }
     var contextLimit by remember { mutableIntStateOf(prefs.getInt("context", 4096)) }
-    var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", false)) }
+    var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", true)) }
     var citations by remember { mutableStateOf(prefs.getBoolean("citations", true)) }
     var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", true)) }
     var thinkingEnabled by remember { mutableStateOf(prefs.getBoolean("thinking_enabled", false)) }
@@ -416,7 +416,7 @@ private fun LocalAIApp() {
                                 isGenerating = true
                                 scope.launch {
                                     try {
-                                    val shouldSearch = searchEnabled || (autoSearch && Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
+                                    val shouldSearch = searchEnabled && (autoSearch || Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.takeLast(12).joinToString("\n") { it.body.take(2500) }).coerceAtLeast(0) }
                                     val conversationPrompt = messages.takeLast(12).joinToString("\n") { if (it.user) "User: ${it.body.take(2500)}" else "Assistant: ${it.body.take(2500)}" } + "\nAssistant:"
