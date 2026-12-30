@@ -11,7 +11,7 @@ import java.util.zip.ZipInputStream
 data class ImportedAttachment(val name: String, val path: String, val text: String)
 
 object AttachmentReader {
-    fun import(context: Context, uri: Uri): ImportedAttachment {
+    fun readAndImport(context: Context, uri: Uri): ImportedAttachment {
         val name = queryDisplayName(context, uri) ?: "attachment"
         val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val folder = File(context.filesDir, "attachments").apply { mkdirs() }
