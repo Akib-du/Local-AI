@@ -48,7 +48,7 @@ private enum class Page(val label: String) {
     Models("Model manager"), Downloads("Downloads"), Documents("Documents"), About("About")
 }
 private data class Message(val body: String, val user: Boolean)
-private data class LocalModel(val name: String, val path: String, val size: Long, val quant: String, val context: Int)
+private data class LocalModel(val name: String, val path: String, val size: Long, val quant: String, val context: Int, val mmprojPath: String? = null)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,6 +75,11 @@ private fun LocalAIApp() {
     var thinkingEnabled by remember { mutableStateOf(prefs.getBoolean("thinking_enabled", false)) }
     var thinkingLevel by remember { mutableStateOf(prefs.getString("thinking_level", "Medium") ?: "Medium") }
     var fontScale by remember { mutableFloatStateOf(prefs.getFloat("font_scale", 1.0f)) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var importMultimodal by remember { mutableStateOf(false) }
+    var pendingModelPath by remember { mutableStateOf("") }
+    var selectedImagePath by remember { mutableStateOf("") }
+    var selectedImageName by remember { mutableStateOf("") }
     var selectedModel by remember { mutableStateOf(prefs.getString("active_model", "") ?: "") }
     var notice by remember { mutableStateOf("") }
     var isGenerating by remember { mutableStateOf(false) }
@@ -130,7 +135,7 @@ private fun LocalAIApp() {
             }
         }
         val dir = File(context.filesDir, "models").apply { mkdirs() }
-        dir.listFiles()?.filter { it.extension.equals("gguf", true) }?.forEach {
+        dir.listFiles()?.filter { it.extension.equals("gguf", true) && !it.name.endsWith(".mmproj.gguf", true) }?.forEach {
             models.add(readModel(it))
         }
         val hist = JSONArray(prefs.getString("chat_titles", "[]"))
