@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 class LlamaEngine {
     companion object {
@@ -17,6 +18,7 @@ class LlamaEngine {
     external fun nativeLoad(path: String, mmprojPath: String, context: Int, gpuLayers: Int, threads: Int): Boolean
     external fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float): String
     external fun nativeGetStreamText(): String
+    external fun nativeGetStreamStatus(): String
     external fun nativeGenerateWithImage(prompt: String, imagePath: String, maxTokens: Int, temperature: Float): String
     external fun nativeCountTokens(text: String): Int
     external fun nativeContextLength(): Int
@@ -27,18 +29,31 @@ class LlamaEngine {
     fun load(path: String, mmprojPath: String, context: Int, gpuLayers: Int = 0, threads: Int = 4): Boolean = libraryLoaded && nativeLoad(path, mmprojPath, context, gpuLayers, threads)
     fun lastError(): String = if (libraryLoaded) runCatching { nativeLastError() }.getOrDefault("Could not retrieve native load diagnostics.") else loadError
     fun generate(prompt: String, maxTokens: Int, temperature: Float): String = if (libraryLoaded) nativeGenerate(prompt, maxTokens, temperature) else "Native llama.cpp engine is unavailable in this build."
-    suspend fun generateStreaming(prompt: String, maxTokens: Int, temperature: Float, onUpdate: (String) -> Unit): String {
+    suspend fun generateStreaming(prompt: String, maxTokens: Int, temperature: Float, onUpdate: (String, String) -> Unit): String {
         if (!libraryLoaded) return "Native llama.cpp engine is unavailable in this build."
         return coroutineScope {
             val task = async(Dispatchers.IO) { nativeGenerate(prompt, maxTokens, temperature) }
             var last = ""
+            var lastStatus = ""
             while (!task.isCompleted) {
-                val current = runCatching { nativeGetStreamText() }.getOrDefault(last)
-                if (current != last) { last = current; onUpdate(current) }
+                val snapshot = withContext(Dispatchers.IO) {
+                    runCatching { nativeGetStreamText() to nativeGetStreamStatus() }
+                        .getOrDefault(last to lastStatus)
+                }
+                val current = snapshot.first
+                val status = snapshot.second
+                if (current != last || status != lastStatus) {
+                    last = current
+                    lastStatus = status
+                    onUpdate(current, status)
+                }
                 delay(70)
             }
             val final = task.await()
-            if (final != last) onUpdate(final)
+            val finalStatus = withContext(Dispatchers.IO) {
+                runCatching { nativeGetStreamStatus() }.getOrDefault("Complete")
+            }
+            if (final != last || finalStatus != lastStatus) onUpdate(final, finalStatus)
             final
         }
     }
