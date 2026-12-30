@@ -4,6 +4,7 @@
 #include <vector>
 #include <mutex>
 #include <algorithm>
+#include <sys/stat.h>
 #include "llama.h"
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "LocalAI", __VA_ARGS__)
@@ -11,12 +12,35 @@ static llama_model *g_model = nullptr;
 static llama_context *g_ctx = nullptr;
 static const llama_vocab *g_vocab = nullptr;
 static std::mutex g_mutex;
+static std::string g_last_error = "No model load attempt yet.";
+static void localai_log_callback(enum ggml_log_level level, const char * text, void *) {
+    if (!text) return;
+    __android_log_print(level >= GGML_LOG_LEVEL_WARN ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "llama.cpp", "%s", text);
+    if (level >= GGML_LOG_LEVEL_WARN) {
+        g_last_error.append(text);
+        if (g_last_error.size() > 6000) g_last_error.erase(0, g_last_error.size() - 6000);
+    }
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath, jint context, jint gpuLayers, jint threads) {
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_last_error.clear();
+    llama_log_set(localai_log_callback, nullptr);
     const char *path = env->GetStringUTFChars(jpath, nullptr);
-    if (!path) return JNI_FALSE;
+    if (!path) { g_last_error = "Could not read model path from Android."; return JNI_FALSE; }
+    struct stat fileInfo {};
+    if (stat(path, &fileInfo) != 0 || !S_ISREG(fileInfo.st_mode)) {
+        g_last_error = std::string("Model file does not exist or is not readable: ") + path;
+        env->ReleaseStringUTFChars(jpath, path);
+        return JNI_FALSE;
+    }
+    if (fileInfo.st_size < 4) {
+        g_last_error = "Model file is empty or too small to be a GGUF file.";
+        env->ReleaseStringUTFChars(jpath, path);
+        return JNI_FALSE;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "LocalAI", "Loading model path=%s size=%lld context=%d threads=%d", path, (long long)fileInfo.st_size, (int)context, (int)threads);
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
     llama_backend_init();
@@ -24,7 +48,7 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
     modelParams.n_gpu_layers = std::max(0, (int)gpuLayers);
     g_model = llama_model_load_from_file(path, modelParams);
     env->ReleaseStringUTFChars(jpath, path);
-    if (!g_model) { LOGE("Could not load GGUF model"); return JNI_FALSE; }
+    if (!g_model) { LOGE("Could not load GGUF model; inspect llama.cpp logcat output"); if (g_last_error.empty()) g_last_error = "llama_model_load_from_file returned null. Check Logcat for the underlying llama.cpp error (memory, unsupported architecture, or corrupt GGUF)."; return JNI_FALSE; }
     auto ctxParams = llama_context_default_params();
     ctxParams.n_ctx = (uint32_t)std::max(2048, (int)context);
     ctxParams.n_batch = 256;
@@ -32,7 +56,7 @@ Java_com_akib_localai_LlamaEngine_nativeLoad(JNIEnv *env, jobject, jstring jpath
     ctxParams.n_threads = std::max(1, (int)threads);
     ctxParams.n_threads_batch = std::max(1, (int)threads);
     g_ctx = llama_init_from_model(g_model, ctxParams);
-    if (!g_ctx) { llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
+    if (!g_ctx) { g_last_error = "Model weights loaded, but llama_context creation failed. Reduce context size or free RAM."; llama_model_free(g_model); g_model = nullptr; return JNI_FALSE; }
     g_vocab = llama_model_get_vocab(g_model);
     return JNI_TRUE;
 }
@@ -138,4 +162,11 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_akib_localai_LlamaEngine_nativeContextLength(JNIEnv *, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     return g_model ? llama_model_n_ctx_train(g_model) : 0;
+}
+
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_akib_localai_LlamaEngine_nativeLastError(JNIEnv *env, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return env->NewStringUTF(g_last_error.c_str());
 }
