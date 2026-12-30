@@ -223,7 +223,7 @@ private fun LocalAIApp() {
                             } else {
                                 isGenerating = true
                                 scope.launch {
-                                    val shouldSearch = searchEnabled && (autoSearch || Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
+                                    val shouldSearch = searchEnabled || (autoSearch && Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     val conversationPrompt = messages.joinToString("\n") { if (it.user) "User: ${it.body}" else "Assistant: ${it.body}" } + "\nAssistant:"
@@ -327,7 +327,7 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                             HorizontalDivider()
                             DropdownMenuItem(text = { Text(if (searchEnabled) "Web search · On" else "Web search · Off") }, leadingIcon = { Icon(Icons.Outlined.Language, null) }, trailingIcon = { Switch(checked = searchEnabled, onCheckedChange = setSearchEnabled) }, onClick = { setSearchEnabled(!searchEnabled) })
                             DropdownMenuItem(text = { Text(if (thinkingEnabled) "Thinking mode · On" else "Thinking mode · Off") }, leadingIcon = { Icon(Icons.Outlined.Psychology, null) }, trailingIcon = { Switch(checked = thinkingEnabled, onCheckedChange = setThinkingEnabled) }, onClick = { setThinkingEnabled(!thinkingEnabled) })
-                            DropdownMenuItem(text = { Text("Thinking level · " + thinkingLevel) }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { thinkingMenu = true })
+                            DropdownMenuItem(text = { Text("Thinking level · " + thinkingLevel) }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { plusMenu = false; thinkingMenu = true })
                             DropdownMenuItem(text = { Text("Create document") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = { plusMenu = false; createDoc() })
                         }
                         DropdownMenu(expanded = thinkingMenu, onDismissRequest = { thinkingMenu = false }) {
