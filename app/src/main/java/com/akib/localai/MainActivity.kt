@@ -131,17 +131,17 @@ private fun LocalAIApp() {
         }
     }
     val docxSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) { uri ->
-        if (uri != null) runCatching { DocumentExporter.write(context, uri, "docx", draftName, messages.joinToString("\\n") { it.body }) }
+        if (uri != null) runCatching { DocumentExporter.write(context, uri, "docx", draftName, messages.joinToString("\n") { it.body }) }
             .onSuccess { docs.add(draftName + ".docx"); saveStringList(prefs, "documents", docs); notice = "DOCX saved" }
             .onFailure { notice = it.message ?: "DOCX export failed" }
     }
     val xlsxSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
-        if (uri != null) runCatching { DocumentExporter.write(context, uri, "xlsx", draftName, messages.joinToString("\\n") { it.body }) }
+        if (uri != null) runCatching { DocumentExporter.write(context, uri, "xlsx", draftName, messages.joinToString("\n") { it.body }) }
             .onSuccess { docs.add(draftName + ".xlsx"); saveStringList(prefs, "documents", docs); notice = "XLSX saved" }
             .onFailure { notice = it.message ?: "XLSX export failed" }
     }
     val pptxSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.presentationml.presentation")) { uri ->
-        if (uri != null) runCatching { DocumentExporter.write(context, uri, "pptx", draftName, messages.joinToString("\\n") { it.body }) }
+        if (uri != null) runCatching { DocumentExporter.write(context, uri, "pptx", draftName, messages.joinToString("\n") { it.body }) }
             .onSuccess { docs.add(draftName + ".pptx"); saveStringList(prefs, "documents", docs); notice = "PPTX saved" }
             .onFailure { notice = it.message ?: "PPTX export failed" }
     }
@@ -184,9 +184,9 @@ private fun LocalAIApp() {
                                     val shouldSearch = searchEnabled && (autoSearch || Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
-                                    val augmentedPrompt = if (sources.isEmpty()) userPrompt else userPrompt + "\\n\\nWeb search results (use these sources; do not invent facts):\\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\\n")
+                                    val augmentedPrompt = if (sources.isEmpty()) userPrompt else userPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\n")
                                     val generated = withContext(Dispatchers.IO) { runCatching { engine.generate(augmentedPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
-                                    val sourceFooter = if (citations && sources.isNotEmpty()) "\\n\\nSources:\\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\\n") else ""
+                                    val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
                                     messages.add(Message(generated + sourceFooter, false))
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     persistHistory()
@@ -203,11 +203,9 @@ private fun LocalAIApp() {
                     Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onDownloaded = { file -> val m = readModel(file); models.removeAll { it.path == m.path }; models.add(m); notice = "Downloaded ${m.name} · ${formatBytes(m.size)}" }, onActivate = { model ->
                         notice = "Loading ${model.name}…"
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) { runCatching { engine.load(model.path, model.context.coerceAtLeast(2048), 0, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)) }.getOrDefault(false) }
+                            val ok = withContext(Dispatchers.IO) { runCatching { engine.load(model.path, contextLimit.coerceAtLeast(2048), 0, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)) }.getOrDefault(false) }
                             if (ok) {
                                 selectedModel = model.name; engineReady = true
-                                val trainedContext = engine.contextLength()
-                                contextLimit = if (trainedContext > 0) trainedContext.coerceAtMost(131072) else model.context.coerceAtLeast(2048)
                                 prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
                                 notice = "${model.name} loaded. Ready for offline chat."
                             } else { engineReady = false; notice = "Could not load this GGUF model. Check memory and model compatibility." }
