@@ -281,7 +281,9 @@ private fun LocalAIApp() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, contextUsed: Int, generating: Boolean, attachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
+private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String) -> Unit, model: String, contextLimit: Int, contextUsed: Int, generating: Boolean, searchEnabled: Boolean, setSearchEnabled: (Boolean) -> Unit, thinkingEnabled: Boolean, setThinkingEnabled: (Boolean) -> Unit, thinkingLevel: String, setThinkingLevel: (String) -> Unit, attachment: () -> Unit, imageAttachment: () -> Unit, send: () -> Unit, search: () -> Unit, createDoc: () -> Unit) {
+    var plusMenu by remember { mutableStateOf(false) }
+    var thinkingMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         if (messages.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -300,7 +302,7 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                         }
                     }
                 }
-                if (generating) item { Text("Generating on this device…", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp) }
+                if (generating) item { Text(if (thinkingEnabled) "Thinking · " + thinkingLevel + "…" else "Generating on this device…", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp) }
             }
         }
         Surface(tonalElevation = 2.dp) {
@@ -310,19 +312,36 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                     Spacer(Modifier.width(8.dp))
                     LinearProgressIndicator(progress = { (contextUsed.toFloat() / contextLimit.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.weight(1f).height(4.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("${contextUsed} / ${contextLimit} tokens · ${(contextUsed * 100 / contextLimit.coerceAtLeast(1)).coerceIn(0,100)}%", fontSize = 11.sp)
+                    Text("$contextUsed / $contextLimit tokens · ${(contextUsed * 100 / contextLimit.coerceAtLeast(1)).coerceIn(0,100)}%", fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = attachment) { Icon(Icons.Outlined.AttachFile, "Attach") }
+                    Box {
+                        IconButton(onClick = { plusMenu = true }, enabled = !generating) { Icon(Icons.Outlined.AddCircleOutline, "More options", tint = MaterialTheme.colorScheme.primary) }
+                        DropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }) {
+                            DropdownMenuItem(text = { Text("Add file") }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null) }, onClick = { plusMenu = false; attachment() })
+                            DropdownMenuItem(text = { Text("Insert image") }, leadingIcon = { Icon(Icons.Outlined.Image, null) }, onClick = { plusMenu = false; imageAttachment() })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text(if (searchEnabled) "Web search · On" else "Web search · Off") }, leadingIcon = { Icon(Icons.Outlined.Language, null) }, trailingIcon = { Switch(checked = searchEnabled, onCheckedChange = setSearchEnabled) }, onClick = { setSearchEnabled(!searchEnabled) })
+                            DropdownMenuItem(text = { Text(if (thinkingEnabled) "Thinking mode · On" else "Thinking mode · Off") }, leadingIcon = { Icon(Icons.Outlined.Psychology, null) }, trailingIcon = { Switch(checked = thinkingEnabled, onCheckedChange = setThinkingEnabled) }, onClick = { setThinkingEnabled(!thinkingEnabled) })
+                            DropdownMenuItem(text = { Text("Thinking level · " + thinkingLevel) }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { thinkingMenu = true })
+                            DropdownMenuItem(text = { Text("Create document") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = { plusMenu = false; createDoc() })
+                        }
+                        DropdownMenu(expanded = thinkingMenu, onDismissRequest = { thinkingMenu = false }) {
+                            listOf("Low", "Medium", "High").forEach { level -> DropdownMenuItem(text = { Text(if (thinkingLevel == level) "✓ " + level else level) }, onClick = { setThinkingLevel(level); thinkingMenu = false; plusMenu = false }) }
+                        }
+                    }
                     OutlinedTextField(value = prompt, onValueChange = onPrompt, modifier = Modifier.weight(1f), placeholder = { Text("Message Local AI…") }, shape = RoundedCornerShape(24.dp), maxLines = 5)
                     IconButton(onClick = send, enabled = prompt.isNotBlank() && !generating) { Icon(Icons.Outlined.Send, "Send") }
+                }
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(if (searchEnabled) "Web search on" else "Web search off", fontSize = 10.sp, color = MaterialTheme.colorScheme.secondary)
+                    Text(if (thinkingEnabled) "Thinking: " + thinkingLevel else "Thinking off", fontSize = 10.sp, color = MaterialTheme.colorScheme.secondary)
                 }
             }
         }
     }
 }
-
 @Composable private fun Suggestion(label: String, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text(label, fontSize = 12.sp) }
 }
