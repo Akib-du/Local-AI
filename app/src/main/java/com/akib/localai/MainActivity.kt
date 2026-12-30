@@ -266,7 +266,11 @@ private fun LocalAIApp() {
                                     val conversationPrompt = messages.joinToString("\n") { if (it.user) "User: ${it.body}" else "Assistant: ${it.body}" } + "\nAssistant:"
                                     val thinkingInstruction = if (thinkingEnabled) "\n[Give a concise user-facing explanation of your approach and key steps at ${thinkingLevel.lowercase()} detail. Do not reveal private internal reasoning.]\n" else ""
                                     val augmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\n")
-                                    val generated = withContext(Dispatchers.IO) { runCatching { engine.generate(augmentedPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
+                                    val generated = withContext(Dispatchers.IO) { runCatching {
+                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, maxTokens, temperature)
+                                        else engine.generate(augmentedPrompt, maxTokens, temperature)
+                                    }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") } }
+                                    if (imageForPrompt.isNotBlank()) { selectedImagePath = ""; selectedImageName = "" }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
                                     messages.add(Message(generated + sourceFooter, false))
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
