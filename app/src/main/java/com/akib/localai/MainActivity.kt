@@ -188,7 +188,8 @@ private fun LocalAIApp() {
                                     val shouldSearch = searchEnabled && (autoSearch || Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
-                                    val augmentedPrompt = if (sources.isEmpty()) userPrompt else userPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\n")
+                                    val conversationPrompt = messages.joinToString("\n") { if (it.user) "User: ${it.body}" else "Assistant: ${it.body}" } + "\nAssistant:"
+                                    val augmentedPrompt = if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\n")
                                     val generated = withContext(Dispatchers.IO) { runCatching { engine.generate(augmentedPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
                                     messages.add(Message(generated + sourceFooter, false))
