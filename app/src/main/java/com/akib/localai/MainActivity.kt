@@ -117,7 +117,7 @@ private fun LocalAIApp() {
     }
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching { AttachmentReader.import(context, uri) }
+            runCatching { AttachmentReader.readAndImport(context, uri) }
                 .onSuccess { attachment ->
                     val extracted = if (attachment.text.isNotBlank()) "\n\nExtracted content:\n${attachment.text}" else "\nStored locally: ${attachment.path}"
                     messages.add(Message("Attached file: ${attachment.name}$extracted", true))
