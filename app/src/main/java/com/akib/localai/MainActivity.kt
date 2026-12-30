@@ -278,7 +278,7 @@ private fun LocalAIApp() {
                     context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
                     val model = readModel(modelFile).copy(mmprojPath = target.absolutePath)
                     models.removeAll { it.path == model.path }; models.add(model)
-                    notice = "Imported ${model.name} with vision projector."
+                    if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").remove("active_model_path").apply() }; notice = "Imported vision projector for ${model.name}. Activate the model again to apply it."
                 }.onFailure {
                     val model = readModel(modelFile)
                     models.removeAll { it.path == model.path }; models.add(model)
@@ -412,8 +412,7 @@ private fun LocalAIApp() {
                                 CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.5.dp)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    if (modelLoadElapsedSeconds >= 15) "Loading model… ${modelLoadElapsedSeconds}s · large models can take time"
-                                    else "Restoring saved model… ${modelLoadElapsedSeconds}s",
+                                    "Loading model… ${modelLoadElapsedSeconds}s",
                                     fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary, maxLines = 1
                                 )
                             }
@@ -501,7 +500,7 @@ private fun LocalAIApp() {
                     Page.Files -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = "Generated file: $it" })
                     Page.Downloads -> DownloadsPage(downloadInfos, onCancel = { WorkManager.getInstance(context).cancelWorkById(it) })
                     Page.Documents -> DocumentsPage(docs, onAdd = { attachmentPicker.launch(arrayOf("*/*")) }, onCreatePdf = { pdfSaver.launch("Conversation.pdf") }, onCreateDocx = { docxSaver.launch("Conversation.docx") }, onCreateXlsx = { xlsxSaver.launch("Conversation.xlsx") }, onCreatePptx = { pptxSaver.launch("Conversation.pptx") }, onOpen = { notice = it })
-                    Page.Models -> ModelsPage(models, if (engineReady) selectedModel else "", onImport = { showImportDialog = true }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
+                    Page.Models -> ModelsPage(models, if (engineReady) selectedModel else "", onImport = { showImportDialog = true }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onAddMmproj = { model -> pendingModelPath = model.path; mmprojPicker.launch(arrayOf("*/*")) }, onRemoveMmproj = { model -> model.mmprojPath?.let { File(it).delete() }; val updated = readModel(File(model.path)); models.removeAll { it.path == model.path }; models.add(updated); if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").remove("active_model_path").apply() }; notice = "Vision projector removed. Activate the model again if needed." }, onActivate = { model ->
                         autoRestoreAttempted = true
                         modelLoadInProgress = true
                         engineReady = false
@@ -685,9 +684,10 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
 }
 
 @Composable
-private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onDownload: (String, String) -> Unit, onOpenDownloads: () -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
+private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onDownload: (String, String) -> Unit, onOpenDownloads: () -> Unit, onAddMmproj: (LocalModel) -> Unit, onRemoveMmproj: (LocalModel) -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
     val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
+    var editingModel by remember { mutableStateOf<LocalModel?>(null) }
     Column(Modifier.fillMaxSize().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { Text("Model manager", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); OutlinedButton(onClick = onOpenDownloads) { Icon(Icons.Outlined.Download, null); Spacer(Modifier.width(4.dp)); Text("Downloads") } }
         TabRow(selectedTabIndex = tab) { Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Installed") }); Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Model sources") }) }
@@ -696,12 +696,25 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
             LazyColumn(Modifier.weight(1f)) {
                 items(models) { model ->
                     ListItem(headlineContent = { Text(model.name) }, supportingContent = { Text("${formatBytes(model.size)} · ${model.quant} · context ${model.context}" + if (model.mmprojPath != null) " · Vision ready" else "") }, overlineContent = { Text(if (active == model.name) "ACTIVE" else "INSTALLED") }, trailingContent = {
-                        Row { if (active != model.name) IconButton(onClick = { onActivate(model) }) { Icon(Icons.Outlined.CheckCircleOutline, "Activate") }; IconButton(onClick = { onRemove(model) }) { Icon(Icons.Outlined.DeleteOutline, "Remove") } }
+                        Row { IconButton(onClick = { editingModel = model }) { Icon(Icons.Outlined.Edit, "Edit model") }; if (active != model.name) IconButton(onClick = { onActivate(model) }) { Icon(Icons.Outlined.CheckCircleOutline, "Activate") }; IconButton(onClick = { onRemove(model) }) { Icon(Icons.Outlined.DeleteOutline, "Remove") } }
                     })
                     HorizontalDivider()
                 }
             }
             Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("Import GGUF model") }
+            editingModel?.let { model ->
+                AlertDialog(
+                    onDismissRequest = { editingModel = null },
+                    title = { Text("Edit model") },
+                    text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(model.name, fontWeight = FontWeight.SemiBold)
+                        Text(if (model.mmprojPath.isNullOrBlank()) "No vision projector attached." else "Vision projector: ${File(model.mmprojPath).name}")
+                        OutlinedButton(onClick = { editingModel = null; onAddMmproj(model) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(6.dp)); Text(if (model.mmprojPath.isNullOrBlank()) "Add / import mmproj" else "Replace mmproj") }
+                        if (!model.mmprojPath.isNullOrBlank()) OutlinedButton(onClick = { editingModel = null; onRemoveMmproj(model) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.DeleteOutline, null); Spacer(Modifier.width(6.dp)); Text("Remove mmproj") }
+                    } },
+                    confirmButton = { TextButton(onClick = { editingModel = null }) { Text("Done") } }
+                )
+            }
         } else {
             var query by remember { mutableStateOf("Qwen 3") }
             var results by remember { mutableStateOf<List<HfModel>>(emptyList()) }
