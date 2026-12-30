@@ -39,8 +39,13 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
         val target = File(directory, safeName)
         val partial = File(directory, "$safeName.part")
         return try {
-            runCatching { setForeground(foregroundInfo("Connecting to Hugging Face", 0, false)) }
-                .onFailure { Log.w("LocalAI.Download", "Foreground notification unavailable; continuing as WorkManager work", it) }
+            try {
+                setForeground(foregroundInfo("Connecting to Hugging Face", 0, false))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("LocalAI.Download", "Foreground notification unavailable; continuing as WorkManager work", e)
+            }
             val encoded = fileName.split("/").joinToString("/") {
                 URLEncoder.encode(it, "UTF-8").replace("+", "%20")
             }
