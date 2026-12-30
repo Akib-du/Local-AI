@@ -239,7 +239,12 @@ private fun LocalAIApp() {
                     Page.Models -> ModelsPage(models, selectedModel, onImport = { modelPicker.launch(arrayOf("*/*")) }, onDownload = { repo, file -> enqueueModelDownload(repo, file) }, onOpenDownloads = { page = Page.Downloads }, onActivate = { model ->
                         notice = "Loading ${model.name}…"
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) { runCatching { engine.load(model.path, contextLimit.coerceAtLeast(2048), 0, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1)) }.getOrDefault(false) }
+                            val ok = withContext(Dispatchers.IO) {
+                                val threads = minOf(4, (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
+                                val requestedContext = contextLimit.coerceAtLeast(2048)
+                                val firstTry = runCatching { engine.load(model.path, requestedContext, 0, threads) }.getOrDefault(false)
+                                if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, 2048, 0, threads) }.getOrDefault(false)
+                            }
                             if (ok) {
                                 selectedModel = model.name; engineReady = true
                                 prefs.edit().putString("active_model", selectedModel).putInt("context", contextLimit).apply()
