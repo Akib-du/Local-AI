@@ -451,25 +451,26 @@ private fun DownloadsPage(infos: List<WorkInfo>, onCancel: (UUID) -> Unit) {
 }
 
 @Composable
-private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
+private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: Float, setFontScale: (Float) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(18.dp)) {
         item { Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.SemiBold); Spacer(Modifier.height(16.dp)); SectionTitle("MODEL & AI") }
         item { SettingRow("Active model", "Manage local GGUF models", onImport) }
-        item { Text("Temperature · ${"%.2f".format(temperature)}"); Slider(value = temperature, onValueChange = setTemperature, valueRange = 0f..2f) }
+        item { Text("Temperature · " + "%.2f".format(temperature)); Slider(value = temperature, onValueChange = setTemperature, valueRange = 0f..2f) }
         item { Text("Maximum output tokens · $maxTokens"); Slider(value = maxTokens.toFloat(), onValueChange = { setMaxTokens(it.toInt()) }, valueRange = 128f..4096f, steps = 30) }
         item { Text("Context length · $context"); Slider(value = context.toFloat(), onValueChange = { setContext(it.toInt()) }, valueRange = 2048f..32768f, steps = 14) }
         item { Spacer(Modifier.height(16.dp)); SectionTitle("WEB SEARCH") }
-        item { SwitchRow("Enable web search", "Open web search from chat", search, setSearch) }
+        item { SwitchRow("Enable web search", "Use web search in chat when requested", search, setSearch) }
         item { SwitchRow("Automatic search", "Search when current information is requested", auto, setAuto) }
         item { SwitchRow("Citations", "Show source references where available", citations, setCitations) }
-        item { Spacer(Modifier.height(16.dp)); SectionTitle("APP PREFERENCES") }
+        item { Spacer(Modifier.height(16.dp)); SectionTitle("APP APPEARANCE") }
         item { SwitchRow("Dark appearance", "Use a dark colour scheme", dark, setDark) }
+        item { Text("App font size · " + (fontScale * 100).toInt() + "%", modifier = Modifier.padding(top = 12.dp)); Slider(value = fontScale, onValueChange = setFontScale, valueRange = 0.8f..1.4f, steps = 5); Text("Adjusts text size throughout the app.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary) }
+        item { Spacer(Modifier.height(16.dp)); SectionTitle("STORAGE & PRIVACY") }
         item { SettingRow("Language", "Bangla · Banglish · English") {} }
         item { SettingRow("Privacy & storage", "Local model and chat data are stored on device") {} }
         item { SettingRow("Background execution", "Android battery settings control background limits") {} }
     }
 }
-
 @Composable private fun ChatsPage(chats: List<String>, query: String, setQuery: (String) -> Unit, onOpen: (String) -> Unit, onDelete: (String) -> Unit) {
     Column(Modifier.fillMaxSize().padding(18.dp)) {
         Text("Chat history", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
