@@ -208,7 +208,7 @@ private fun LocalAIApp() {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (page) {
-                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, send = {
+                    Page.Chat -> ChatPage(messages, prompt, { prompt = it }, selectedModel, contextLimit, contextUsed, isGenerating, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, thinkingEnabled, { thinkingEnabled = it; prefs.edit().putBoolean("thinking_enabled", it).apply() }, thinkingLevel, { thinkingLevel = it; prefs.edit().putString("thinking_level", it).apply() }, attachment = { attachmentPicker.launch(arrayOf("*/*")) }, imageAttachment = { attachmentPicker.launch(arrayOf("image/*")) }, send = {
                         if (prompt.isNotBlank() && !isGenerating) {
                             val userPrompt = prompt.trim()
                             messages.add(Message(userPrompt, true))
@@ -225,7 +225,8 @@ private fun LocalAIApp() {
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
                                     val conversationPrompt = messages.joinToString("\n") { if (it.user) "User: ${it.body}" else "Assistant: ${it.body}" } + "\nAssistant:"
-                                    val augmentedPrompt = if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\n")
+                                    val thinkingInstruction = if (thinkingEnabled) "\n[Give a concise user-facing explanation of your approach and key steps at ${thinkingLevel.lowercase()} detail. Do not reveal private internal reasoning.]\n" else ""
+                                    val augmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\n")
                                     val generated = withContext(Dispatchers.IO) { runCatching { engine.generate(augmentedPrompt, maxTokens, temperature) }.getOrElse { "Generation failed: ${it.message}" } }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
                                     messages.add(Message(generated + sourceFooter, false))
