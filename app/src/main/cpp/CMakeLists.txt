@@ -17,6 +17,11 @@ FetchContent_Declare(llama_cpp
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(llama_cpp)
+
+# llama.cpp does not add tools/mtmd when the common/tools bundle is disabled.
+# Build the standalone mtmd library explicitly and keep its CLI targets out of ALL.
+add_subdirectory(${llama_cpp_SOURCE_DIR}/tools/mtmd ${CMAKE_CURRENT_BINARY_DIR}/llama-mtmd)
+set_property(TARGET llama-llava-cli llama-gemma3-cli llama-minicpmv-cli llama-qwen2vl-cli llama-mtmd-cli PROPERTY EXCLUDE_FROM_ALL TRUE)
 add_library(localai SHARED llama-jni.cpp)
 find_library(android-log log)
 target_link_libraries(localai PRIVATE llama mtmd ${android-log})
