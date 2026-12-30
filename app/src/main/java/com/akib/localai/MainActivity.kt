@@ -188,7 +188,7 @@ private fun LocalAIApp() {
 
     val scheme = if (dark) darkColorScheme(primary = Color(0xFFB9C8D8), background = Color(0xFF101214), surface = Color(0xFF191D20)) else lightColorScheme(primary = Color(0xFF343A40), background = Color(0xFFF7F8F9), surface = Color.White)
     MaterialTheme(colorScheme = scheme) {
-        val scaledDensity = LocalDensity.current.copy(fontScale = fontScale)
+        val scaledDensity = androidx.compose.ui.unit.Density(density = LocalDensity.current.density, fontScale = fontScale)
         CompositionLocalProvider(LocalDensity provides scaledDensity) {
         Scaffold(
             topBar = {
