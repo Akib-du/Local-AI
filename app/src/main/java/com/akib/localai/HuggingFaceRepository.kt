@@ -44,7 +44,7 @@ object HuggingFaceRepository {
             if (connection.responseCode !in 200..299) error("Hugging Face download failed: HTTP ${connection.responseCode}")
             connection.inputStream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
         } finally { connection.disconnect() }
-        if (target.length() < 4 || target.inputStream().use { String(it.readNBytes(4), Charsets.US_ASCII) } != "GGUF") {
+        if (target.length() < 4 || target.inputStream().use { input -> val signature = ByteArray(4); input.read(signature); String(signature, Charsets.US_ASCII) } != "GGUF") {
             target.delete()
             error("Downloaded file is not a valid GGUF model")
         }
