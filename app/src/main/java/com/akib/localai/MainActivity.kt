@@ -246,7 +246,7 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
                         }
                     }
                 }
-                item { Text("Local inference response will appear here after the llama.cpp engine is integrated.", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp) }
+                if (generating) item { Text("Generating on this device…", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp) }
             }
         }
         Surface(tonalElevation = 2.dp) {
