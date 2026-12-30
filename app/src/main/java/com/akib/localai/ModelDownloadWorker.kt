@@ -15,6 +15,7 @@ import java.net.URL
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
 import android.os.SystemClock
+import android.util.Log
 
 class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     companion object {
@@ -38,7 +39,8 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
         val target = File(directory, safeName)
         val partial = File(directory, "$safeName.part")
         return try {
-            setForeground(foregroundInfo("Connecting to Hugging Face", 0, false))
+            runCatching { setForeground(foregroundInfo("Connecting to Hugging Face", 0, false)) }
+                .onFailure { Log.w("LocalAI.Download", "Foreground notification unavailable; continuing as WorkManager work", it) }
             val encoded = fileName.split("/").joinToString("/") {
                 URLEncoder.encode(it, "UTF-8").replace("+", "%20")
             }
@@ -71,7 +73,7 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
                 var lastProgressTime = 0L
                 connection.inputStream.use { input ->
                     java.io.FileOutputStream(partial, append).buffered(1024 * 1024).use { output ->
-                        val buffer = ByteArray(1024 * 1024)
+                        val buffer = ByteArray(256 * 1024)
                         while (true) {
                             if (isStopped) throw InterruptedException("Download cancelled")
                             val n = input.read(buffer)
@@ -83,7 +85,9 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
                             if (percent != lastProgressPercent || now - lastProgressTime >= 1500L) {
                                 setProgress(Data.Builder().putString(KEY_FILE, fileName).putInt("progress", percent.coerceAtLeast(0)).putLong("downloaded", downloaded).putLong("total", total).build())
                                 val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                                manager.notify(NOTIFICATION_ID, buildNotification("Downloading $fileName · ${if (percent >= 0) "$percent%" else formatDownloadBytes(downloaded)}", percent.coerceAtLeast(0), total > 0L))
+                                runCatching {
+                                    manager.notify(NOTIFICATION_ID, buildNotification("Downloading $fileName · ${if (percent >= 0) "$percent%" else formatDownloadBytes(downloaded)}", percent.coerceAtLeast(0), total > 0L))
+                                }.onFailure { Log.w("LocalAI.Download", "Progress notification failed", it) }
                                 lastProgressPercent = percent
                                 lastProgressTime = now
                             }
@@ -115,6 +119,7 @@ class ModelDownloadWorker(appContext: Context, params: WorkerParameters) : Corou
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e("LocalAI.Download", "Model download failed", e)
             Result.failure(Data.Builder().putString("error", e.message ?: "Download failed").build())
         }
     }
