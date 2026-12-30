@@ -1,6 +1,7 @@
 package com.akib.localai
 
 import android.content.Context
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -72,6 +73,7 @@ private fun LocalAIApp() {
     var temperature by remember { mutableFloatStateOf(prefs.getFloat("temperature", 0.7f)) }
     var maxTokens by remember { mutableIntStateOf(prefs.getInt("max_tokens", 512)) }
     var contextLimit by remember { mutableIntStateOf(prefs.getInt("context", 4096)) }
+    var cpuThreads by remember { mutableIntStateOf(prefs.getInt("cpu_threads", minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)))) }
     var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", true)) }
     var citations by remember { mutableStateOf(prefs.getBoolean("citations", true)) }
     var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", true)) }
@@ -246,8 +248,8 @@ private fun LocalAIApp() {
                 modelLoadInProgress = true
                 notice = "Restoring saved model: " + model.name
                 val restored = withContext(Dispatchers.IO) {
-                    val threads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
-                    val requested = 2048
+                    val threads = cpuThreads.coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+                    val requested = contextLimit.coerceIn(2048, model.context.coerceAtLeast(2048))
                     val first = runCatching { engine.load(model.path, model.mmprojPath ?: "", requested, 0, threads) }.getOrDefault(false)
                     if (first || requested <= 2048) first else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
                 }
@@ -507,8 +509,8 @@ private fun LocalAIApp() {
                         scope.launch {
                             try {
                                 val ok = withContext(Dispatchers.IO) {
-                                    val threads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
-                                    val requestedContext = 2048
+                                    val threads = cpuThreads.coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+                                    val requestedContext = contextLimit.coerceIn(2048, model.context.coerceAtLeast(2048))
                                     val firstTry = runCatching { engine.load(model.path, model.mmprojPath ?: "", requestedContext, 0, threads) }.getOrDefault(false)
                                     if (firstTry || requestedContext <= 2048) firstTry else runCatching { engine.load(model.path, model.mmprojPath ?: "", 2048, 0, threads) }.getOrDefault(false)
                                 }
@@ -548,6 +550,8 @@ private fun LocalAIApp() {
                         setMaxTokens = { value: Int -> maxTokens = value; prefs.edit().putInt("max_tokens", value).apply() },
                         context = contextLimit,
                         setContext = { value: Int -> contextLimit = value; prefs.edit().putInt("context", value).apply() },
+                        cpuThreads = cpuThreads,
+                        setCpuThreads = { value: Int -> cpuThreads = value; prefs.edit().putInt("cpu_threads", value).apply() },
                         search = searchEnabled,
                         setSearch = { value: Boolean -> searchEnabled = value; prefs.edit().putBoolean("search", value).apply() },
                         auto = autoSearch,
@@ -785,13 +789,30 @@ private fun DownloadsPage(infos: List<WorkInfo>, onCancel: (UUID) -> Unit) {
 }
 
 @Composable
-private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: Float, setFontScale: (Float) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
+private fun SettingsPage(dark: Boolean, setDark: (Boolean) -> Unit, fontScale: Float, setFontScale: (Float) -> Unit, temperature: Float, setTemperature: (Float) -> Unit, maxTokens: Int, setMaxTokens: (Int) -> Unit, context: Int, setContext: (Int) -> Unit, cpuThreads: Int, setCpuThreads: (Int) -> Unit, search: Boolean, setSearch: (Boolean) -> Unit, auto: Boolean, setAuto: (Boolean) -> Unit, citations: Boolean, setCitations: (Boolean) -> Unit, onImport: () -> Unit) {
+    val appContext = LocalContext.current
+    val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    val memoryInfo = ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }
+    val availableRam = formatBytes(memoryInfo.availMem)
+    val totalRam = formatBytes(memoryInfo.totalMem)
+    val maxThreads = Runtime.getRuntime().availableProcessors().coerceAtLeast(1).coerceAtMost(8)
     LazyColumn(Modifier.fillMaxSize().padding(18.dp)) {
         item { Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.SemiBold); Spacer(Modifier.height(16.dp)); SectionTitle("MODEL & AI") }
         item { SettingRow("Active model", "Manage local GGUF models", onImport) }
         item { Text("Temperature · " + "%.2f".format(temperature)); Slider(value = temperature, onValueChange = setTemperature, valueRange = 0f..2f) }
         item { Text("Maximum output tokens · $maxTokens"); Slider(value = maxTokens.toFloat(), onValueChange = { setMaxTokens(it.toInt()) }, valueRange = 128f..4096f, steps = 30) }
-        item { Text("Context length · $context"); Slider(value = context.toFloat(), onValueChange = { setContext(it.toInt()) }, valueRange = 2048f..32768f, steps = 14) }
+        item { Spacer(Modifier.height(16.dp)); SectionTitle("PERFORMANCE & MEMORY") }
+        item {
+            Text("CPU threads · $cpuThreads / $maxThreads")
+            Slider(value = cpuThreads.toFloat(), onValueChange = { setCpuThreads(it.toInt().coerceIn(1, maxThreads)) }, valueRange = 1f..maxThreads.toFloat(), steps = (maxThreads - 2).coerceAtLeast(0))
+            Text("More threads can improve generation speed, but may increase heat and battery use. Applies when the model is next activated.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+        }
+        item {
+            Text("Context / RAM allocation · $context tokens")
+            Slider(value = context.toFloat(), onValueChange = { setContext(it.toInt()) }, valueRange = 2048f..16384f, steps = 6)
+            Text("Available RAM: $availableRam · Total RAM: $totalRam", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+            Text("Larger context uses more memory. This is not a hard RAM cap; actual use also depends on model size and quantization.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+        }
         item { Spacer(Modifier.height(16.dp)); SectionTitle("WEB SEARCH") }
         item { SwitchRow("Enable web search", "Use web search in chat when requested", search, setSearch) }
         item { SwitchRow("Automatic search", "Search when current information is requested", auto, setAuto) }
