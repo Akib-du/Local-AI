@@ -251,6 +251,7 @@ private fun ChatPage(messages: List<Message>, prompt: String, onPrompt: (String)
 
 @Composable
 private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () -> Unit, onActivate: (LocalModel) -> Unit, onRemove: (LocalModel) -> Unit) {
+    val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().padding(18.dp)) {
         Text("Model manager", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -268,8 +269,8 @@ private fun ModelsPage(models: List<LocalModel>, active: String, onImport: () ->
             Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("Import GGUF model") }
         } else {
             Text("Browse repositories in your browser. Download a GGUF file, then import it from storage.", Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.secondary)
-            OutlinedButton(onClick = { openUrl(LocalContext.current, "https://huggingface.co/models?library=gguf") }, modifier = Modifier.fillMaxWidth()) { Text("Hugging Face · GGUF models") }
-            OutlinedButton(onClick = { openUrl(LocalContext.current, "https://modelscope.cn/models?tasks=text-generation") }, modifier = Modifier.fillMaxWidth()) { Text("ModelScope") }
+            OutlinedButton(onClick = { openUrl(context, "https://huggingface.co/models?library=gguf") }, modifier = Modifier.fillMaxWidth()) { Text("Hugging Face · GGUF models") }
+            OutlinedButton(onClick = { openUrl(context, "https://modelscope.cn/models?tasks=text-generation") }, modifier = Modifier.fillMaxWidth()) { Text("ModelScope") }
             Text("Repository browsing is currently external; in-app search and direct downloads are not yet wired.", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
         }
     }
