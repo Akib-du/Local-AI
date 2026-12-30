@@ -137,7 +137,7 @@ private fun LocalAIApp() {
         currentChatId = ""
         contextUsed = 0
         prompt = ""
-        prefs.edit().putString("current_chat_id", "").apply()
+        prefs.edit().putString("current_chat_id", "").putString("messages", "[]").apply()
         page = Page.Chat
         scope.launch { drawerState.close() }
     }
@@ -175,12 +175,6 @@ private fun LocalAIApp() {
         }
     }
     LaunchedEffect(Unit) {
-        runCatching {
-            val arr = JSONArray(prefs.getString("messages", "[]"))
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i); messages.add(Message(o.optString("body"), o.optBoolean("user")))
-            }
-        }
         val dir = File(context.filesDir, "models").apply { mkdirs() }
         dir.listFiles()?.filter { it.extension.equals("gguf", true) && !it.name.endsWith(".mmproj.gguf", true) }?.forEach { file ->
             runCatching { readModel(file) }.onSuccess { model -> models.add(model) }
@@ -199,18 +193,23 @@ private fun LocalAIApp() {
             chatIds.add(id)
             chatTitleToId[title] = id
         }
-        val selectedRaw = if (currentChatId.isNotBlank()) prefs.getString("thread_$currentChatId", null) else null
-        val restoredRaw = selectedRaw ?: prefs.getString("messages", "[]")
-        if (messages.isEmpty()) runCatching {
+        val hadCurrentChatKey = prefs.contains("current_chat_id")
+        val restoredRaw = when {
+            currentChatId.isNotBlank() -> prefs.getString("thread_$currentChatId", prefs.getString("messages", "[]"))
+            !hadCurrentChatKey -> prefs.getString("messages", "[]")
+            else -> "[]"
+        }
+        messages.clear()
+        runCatching {
             val arr = JSONArray(restoredRaw)
             for (i in 0 until arr.length()) {
                 val item = arr.getJSONObject(i)
                 messages.add(Message(item.optString("body"), item.optBoolean("user")))
             }
         }
-        if (currentChatId.isBlank() && chats.isNotEmpty()) {
+        if (!hadCurrentChatKey && currentChatId.isBlank() && chats.isNotEmpty()) {
             currentChatId = chatIds.first()
-            prefs.edit().putString("current_chat_id", currentChatId).putString("thread_$currentChatId", prefs.getString("messages", "[]")).apply()
+            prefs.edit().putString("current_chat_id", currentChatId).putString("thread_$currentChatId", restoredRaw).apply()
         }
         val files = JSONArray(prefs.getString("documents", "[]"))
         for (i in 0 until files.length()) docs.add(files.optString(i))
