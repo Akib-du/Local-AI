@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +72,9 @@ private fun LocalAIApp() {
     var searchEnabled by remember { mutableStateOf(prefs.getBoolean("search", false)) }
     var citations by remember { mutableStateOf(prefs.getBoolean("citations", true)) }
     var autoSearch by remember { mutableStateOf(prefs.getBoolean("auto_search", false)) }
+    var thinkingEnabled by remember { mutableStateOf(prefs.getBoolean("thinking_enabled", false)) }
+    var thinkingLevel by remember { mutableStateOf(prefs.getString("thinking_level", "Medium") ?: "Medium") }
+    var fontScale by remember { mutableFloatStateOf(prefs.getFloat("font_scale", 1.0f)) }
     var selectedModel by remember { mutableStateOf(prefs.getString("active_model", "") ?: "") }
     var notice by remember { mutableStateOf("") }
     var isGenerating by remember { mutableStateOf(false) }
@@ -253,7 +258,7 @@ private fun LocalAIApp() {
                             } else { engineReady = false; notice = "Model load failed: " + engine.lastError().take(220) }
                         }
                     }, onRemove = { model -> if (selectedModel == model.name) { engine.unload(); engineReady = false; selectedModel = ""; prefs.edit().remove("active_model").apply() }; File(model.path).delete(); models.remove(model) })
-                    Page.Settings -> SettingsPage(dark, { dark = it; prefs.edit().putBoolean("dark", it).apply() }, temperature, { temperature = it; prefs.edit().putFloat("temperature", it).apply() }, maxTokens, { maxTokens = it; prefs.edit().putInt("max_tokens", it).apply() }, contextLimit, { contextLimit = it; prefs.edit().putInt("context", it).apply() }, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, autoSearch, { autoSearch = it; prefs.edit().putBoolean("auto_search", it).apply() }, citations, { citations = it; prefs.edit().putBoolean("citations", it).apply() }, onImport = { page = Page.Models })
+                    Page.Settings -> SettingsPage(dark, { dark = it; prefs.edit().putBoolean("dark", it).apply() }, fontScale, { fontScale = it; prefs.edit().putFloat("font_scale", it).apply() }, temperature, { temperature = it; prefs.edit().putFloat("temperature", it).apply() }, maxTokens, { maxTokens = it; prefs.edit().putInt("max_tokens", it).apply() }, contextLimit, { contextLimit = it; prefs.edit().putInt("context", it).apply() }, searchEnabled, { searchEnabled = it; prefs.edit().putBoolean("search", it).apply() }, autoSearch, { autoSearch = it; prefs.edit().putBoolean("auto_search", it).apply() }, citations, { citations = it; prefs.edit().putBoolean("citations", it).apply() }, onImport = { page = Page.Models })
                     Page.About -> AboutPage()
                 }
                 if (drawer) {
