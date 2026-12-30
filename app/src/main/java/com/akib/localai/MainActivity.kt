@@ -182,8 +182,13 @@ private fun LocalAIApp() {
             }
         }
         val dir = File(context.filesDir, "models").apply { mkdirs() }
-        dir.listFiles()?.filter { it.extension.equals("gguf", true) && !it.name.endsWith(".mmproj.gguf", true) }?.forEach {
-            models.add(readModel(it))
+        dir.listFiles()?.filter { it.extension.equals("gguf", true) && !it.name.endsWith(".mmproj.gguf", true) }?.forEach { file ->
+            runCatching { readModel(file) }.onSuccess { model -> models.add(model) }
+                .onFailure { notice = "Skipped invalid model file: " + (it.message ?: "invalid GGUF").take(100) }
+        }
+        if (models.isEmpty() && selectedModel.isNotBlank()) {
+            modelLoadInProgress = false
+            notice = "Saved model file is missing. Import the GGUF again."
         }
         val hist = JSONArray(prefs.getString("chat_titles", "[]"))
         val savedIds = JSONArray(prefs.getString("chat_ids", "[]"))
@@ -415,12 +420,13 @@ private fun LocalAIApp() {
                                     val shouldSearch = searchEnabled || (autoSearch && Regex("(?i)\\b(search|latest|today|current|recent|news|price|weather)\\b").containsMatchIn(userPrompt))
                                     val sources = if (shouldSearch) withContext(Dispatchers.IO) { runCatching { WebSearchService.search(userPrompt) }.getOrDefault(emptyList()) } else emptyList()
                                     contextUsed = withContext(Dispatchers.IO) { engine.countTokens(messages.joinToString("\n") { it.body }).coerceAtLeast(0) }
-                                    val conversationPrompt = messages.joinToString("\n") { if (it.user) "User: ${it.body}" else "Assistant: ${it.body}" } + "\nAssistant:"
+                                    val conversationPrompt = messages.takeLast(12).joinToString("\n") { if (it.user) "User: ${it.body.take(2500)}" else "Assistant: ${it.body.take(2500)}" } + "\nAssistant:"
                                     val thinkingInstruction = if (thinkingEnabled) "\n[Give a concise user-facing explanation of your approach and key steps at ${thinkingLevel.lowercase()} detail. Do not reveal private internal reasoning.]\n" else ""
-                                    val augmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet} URL: ${source.url}" }.joinToString("\n")
+                                    val rawAugmentedPrompt = thinkingInstruction + if (sources.isEmpty()) conversationPrompt else conversationPrompt + "\n\nWeb search results (use these sources; do not invent facts):\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.snippet.take(450)} URL: ${source.url}" }.joinToString("\n")
+                                    val augmentedPrompt = if (rawAugmentedPrompt.length > 12000) rawAugmentedPrompt.take(1000) + "\n[Older context trimmed to protect device memory.]\n" + rawAugmentedPrompt.takeLast(10500) else rawAugmentedPrompt
                                     val generated = withContext(Dispatchers.IO) { runCatching {
-                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, maxTokens, temperature)
-                                        else engine.generate(augmentedPrompt, maxTokens, temperature)
+                                        if (imageForPrompt.isNotBlank()) engine.generateWithImage(augmentedPrompt, imageForPrompt, maxTokens.coerceAtMost(768), temperature)
+                                        else engine.generate(augmentedPrompt, maxTokens.coerceAtMost(768), temperature)
                                     }.getOrElse { "Generation failed safely: " + (it.message ?: "unknown error") } }
                                     if (imageForPrompt.isNotBlank()) { selectedImagePath = ""; selectedImageName = "" }
                                     val sourceFooter = if (citations && sources.isNotEmpty()) "\n\nSources:\n" + sources.mapIndexed { index, source -> "[${index+1}] ${source.title} — ${source.url}" }.joinToString("\n") else ""
